@@ -271,3 +271,30 @@ class LoginRequest(BaseModel):
 class ChangePassword(BaseModel):
     current_password: str = Field(min_length=1, max_length=200)
     new_password: str = Field(min_length=8, max_length=200)
+
+
+class UserUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=160)
+    unit_id: int | None = None
+    role: Literal["admin", "gerente", "atendente", "cozinha", "caixa"] | None = None
+    active: bool | None = None
+
+
+class AdminResetPassword(BaseModel):
+    new_password: str = Field(min_length=8, max_length=200)
+
+
+class AuditLogOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    user_id: int | None
+    user_email: str
+    role: str
+    unit_id: int | None
+    action: str
+    method: str
+    path: str
+    status_code: int
+    ip_address: str
+    details: str
+    created_at: datetime

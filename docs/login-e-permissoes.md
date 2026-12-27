@@ -36,3 +36,18 @@
 - `GET /api/auth/me`
 - `POST /api/auth/logout`
 - `POST /api/auth/change-password`
+
+## Auditoria e desativação
+
+O admin pode ver, na aba Rede, os registros recentes de:
+
+- Login realizado ou negado
+- Acesso negado por função ou unidade
+- Logout e troca de senha
+- Gestão de usuários e unidades
+- Fechamento de comandas
+- Alterações financeiras, de estoque, comandas, reservas e cozinha
+
+Cada registro guarda usuário, função, unidade, ação, rota, resultado, IP e horário. Senhas e tokens nunca são gravados na auditoria.
+
+Na lista de usuários, o admin pode desativar uma pessoa quando ela sai da empresa. A desativação encerra imediatamente as sessões abertas e impede novo login. Também é possível reativar o usuário e redefinir a senha, o que encerra as sessões anteriores. O sistema impede desativar o próprio usuário e remover o último admin ativo.

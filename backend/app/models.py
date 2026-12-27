@@ -207,3 +207,20 @@ class AuthSession(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
 
     user = relationship("UserAccount")
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, nullable=True, index=True)
+    user_email = Column(String(200), nullable=False, default="")
+    role = Column(String(40), nullable=False, default="")
+    unit_id = Column(Integer, nullable=True, index=True)
+    action = Column(String(120), nullable=False, index=True)
+    method = Column(String(10), nullable=False)
+    path = Column(String(300), nullable=False)
+    status_code = Column(Integer, nullable=False)
+    ip_address = Column(String(80), nullable=False, default="")
+    details = Column(Text, nullable=False, default="")
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, index=True)

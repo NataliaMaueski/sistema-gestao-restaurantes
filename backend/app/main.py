@@ -15,8 +15,10 @@ from sqlalchemy.orm import Session, joinedload
 
 from .auth import hash_password, hash_token, new_session_token, verify_password
 from .database import Base, SessionLocal, engine, get_db
-from .models import CashSession, FinancialEntry, Ingredient, MenuItem, Order, OrderItem, RecipeItem, Reservation, RestaurantTable, StockMovement, AuthSession, Unit, UnitMenuPrice, UserAccount
+from .models import CashSession, FinancialEntry, Ingredient, MenuItem, Order, OrderItem, RecipeItem, Reservation, RestaurantTable, StockMovement, AuditLog, AuthSession, Unit, UnitMenuPrice, UserAccount
 from .schemas import (
+    AdminResetPassword,
+    AuditLogOut,
     CashSessionClose,
     ChangePassword,
     CashSessionOpen,
@@ -51,6 +53,7 @@ from .schemas import (
     UnitUpdate,
     UserCreate,
     UserOut,
+    UserUpdate,
 )
 from .seed import seed_database
 
@@ -100,6 +103,54 @@ current_user_context: contextvars.ContextVar[dict | None] = contextvars.ContextV
 )
 
 
+def audit_action(method: str, path: str, status_code: int) -> str:
+    if path == "/api/auth/login":
+        return "login_sucesso" if status_code < 400 else "login_negado"
+    if path == "/api/auth/logout":
+        return "logout"
+    if path == "/api/auth/change-password":
+        return "troca_senha"
+    if status_code in {401, 403}:
+        return "acesso_negado"
+    if path.startswith("/api/users"):
+        return "gestao_usuario"
+    if path.startswith("/api/units"):
+        return "gestao_unidade"
+    if "/close" in path and "/api/orders/" in path:
+        return "fechamento_comanda"
+    if path.startswith("/api/finance"):
+        return "financeiro"
+    if path.startswith(("/api/ingredients", "/api/stock")) or "/recipe" in path:
+        return "estoque"
+    if path.startswith("/api/orders"):
+        return "comanda"
+    if path.startswith("/api/reservations"):
+        return "reserva"
+    if path.startswith("/api/kitchen"):
+        return "cozinha"
+    return "alteracao"
+
+
+def write_audit(request: Request, status_code: int, user: dict | None = None, details: str = "") -> None:
+    try:
+        with SessionLocal() as db:
+            db.add(AuditLog(
+                user_id=user.get("id") if user else None,
+                user_email=user.get("email", "") if user else "",
+                role=user.get("role", "") if user else "",
+                unit_id=user.get("unit_id") if user else None,
+                action=audit_action(request.method, request.url.path, status_code),
+                method=request.method,
+                path=request.url.path,
+                status_code=status_code,
+                ip_address=request.client.host if request.client else "",
+                details=details,
+            ))
+            db.commit()
+    except Exception:
+        pass
+
+
 def role_allowed(user: dict, method: str, path: str) -> bool:
     role = user["role"]
     if role == "admin":
@@ -108,7 +159,7 @@ def role_allowed(user: dict, method: str, path: str) -> bool:
         return True
     if path == "/api/units" and method == "GET":
         return True
-    if path.startswith("/api/units") or path.startswith("/api/users"):
+    if path.startswith(("/api/units", "/api/users", "/api/audit")):
         return False
     if path.startswith(("/api/ingredients", "/api/stock")) or "/recipe" in path:
         return role == "gerente"
@@ -135,6 +186,7 @@ async def authentication_middleware(request: Request, call_next):
     authorization = request.headers.get("authorization", "")
     token = authorization[7:] if authorization.lower().startswith("bearer ") else ""
     if not token:
+        write_audit(request, 401, details="Sem token de sessão")
         return JSONResponse(status_code=401, content={"detail": "Faça login para continuar"})
     with SessionLocal() as db:
         session = (
@@ -148,6 +200,7 @@ async def authentication_middleware(request: Request, call_next):
         if expires and expires.tzinfo is None:
             expires = expires.replace(tzinfo=timezone.utc)
         if not session or session.revoked_at or expires <= now or not session.user.active:
+            write_audit(request, 401, details="Sessão inválida, expirada ou usuário inativo")
             return JSONResponse(status_code=401, content={"detail": "Sessão expirada. Faça login novamente"})
         user = {
             "id": session.user.id, "unit_id": session.user.unit_id,
@@ -155,10 +208,12 @@ async def authentication_middleware(request: Request, call_next):
             "role": session.user.role,
         }
     if not role_allowed(user, request.method, path):
+        write_audit(request, 403, user, "Função sem permissão para a área")
         return JSONResponse(status_code=403, content={"detail": "Seu usuário não tem permissão para esta área"})
     if user["role"] != "admin":
         requested_unit = request.query_params.get("unit_id")
         if requested_unit and int(requested_unit) != user["unit_id"]:
+            write_audit(request, 403, user, "Tentativa de acessar outra unidade")
             return JSONResponse(status_code=403, content={"detail": "Você só pode acessar a sua unidade"})
         if request.method in {"POST", "PATCH", "PUT"}:
             body = await request.body()
@@ -169,10 +224,14 @@ async def authentication_middleware(request: Request, call_next):
                 payload = {}
             body_unit = payload.get("unit_id") if isinstance(payload, dict) else None
             if body_unit is not None and int(body_unit) != user["unit_id"]:
+                write_audit(request, 403, user, "Tentativa de alterar outra unidade")
                 return JSONResponse(status_code=403, content={"detail": "Você só pode acessar a sua unidade"})
     token_context = current_user_context.set(user)
     try:
-        return await call_next(request)
+        response = await call_next(request)
+        if request.method in {"POST", "PATCH", "PUT", "DELETE"}:
+            write_audit(request, response.status_code, user)
+        return response
     finally:
         current_user_context.reset(token_context)
 
@@ -1182,8 +1241,10 @@ def network_dashboard(db: Session = Depends(get_db)):
 
 
 @app.get("/api/users", response_model=list[UserOut], tags=["Rede"])
-def list_users(unit_id: int | None = None, db: Session = Depends(get_db)):
-    query = db.query(UserAccount).filter_by(active=True)
+def list_users(unit_id: int | None = None, include_inactive: bool = False, db: Session = Depends(get_db)):
+    query = db.query(UserAccount)
+    if not include_inactive:
+        query = query.filter_by(active=True)
     if unit_id is not None:
         query = query.filter((UserAccount.unit_id == unit_id) | (UserAccount.unit_id.is_(None)))
     return query.order_by(UserAccount.role, UserAccount.name).all()
@@ -1263,9 +1324,10 @@ def user_payload(user: UserAccount) -> dict:
 
 
 @app.post("/api/auth/login", tags=["Autenticação"])
-def login(payload: LoginRequest, db: Session = Depends(get_db)):
+def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
     user = db.query(UserAccount).filter_by(email=payload.email.lower().strip()).first()
     if not user or not user.active or not verify_password(payload.password, user.password_hash):
+        write_audit(request, 401, {"email": payload.email.lower().strip()}, "E-mail ou senha incorretos")
         raise HTTPException(status_code=401, detail="E-mail ou senha incorretos")
     token = new_session_token()
     expires_at = datetime.now(timezone.utc) + timedelta(hours=12)
@@ -1273,6 +1335,7 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
         user_id=user.id, token_hash=hash_token(token), expires_at=expires_at,
     ))
     db.commit()
+    write_audit(request, 200, user_payload(user), "Login realizado")
     return {"access_token": token, "token_type": "bearer", "expires_at": expires_at, "user": user_payload(user)}
 
 
@@ -1308,3 +1371,61 @@ def change_password(payload: ChangePassword, db: Session = Depends(get_db)):
     ).update({"revoked_at": datetime.now(timezone.utc)})
     db.commit()
     return {"status": "ok", "message": "Senha alterada. Faça login novamente."}
+
+
+@app.patch("/api/users/{user_id}", response_model=UserOut, tags=["Rede"])
+def update_user(user_id: int, payload: UserUpdate, db: Session = Depends(get_db)):
+    user = db.get(UserAccount, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="Usuário não encontrado")
+    current = current_user_context.get()
+    data = payload.model_dump(exclude_unset=True)
+    if current and current["id"] == user.id and data.get("active") is False:
+        raise HTTPException(status_code=409, detail="Você não pode desativar o próprio usuário")
+    if user.role == "admin" and (data.get("active") is False or data.get("role") not in {None, "admin"}):
+        active_admins = db.query(UserAccount).filter_by(role="admin", active=True).count()
+        if active_admins <= 1:
+            raise HTTPException(status_code=409, detail="A rede precisa manter pelo menos um admin ativo")
+    if data.get("unit_id") and not db.get(Unit, data["unit_id"]):
+        raise HTTPException(status_code=404, detail="Unidade não encontrada")
+    for field, value in data.items():
+        setattr(user, field, value)
+    if data.get("active") is False:
+        db.query(AuthSession).filter(
+            AuthSession.user_id == user.id, AuthSession.revoked_at.is_(None)
+        ).update({"revoked_at": datetime.now(timezone.utc)})
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+@app.post("/api/users/{user_id}/reset-password", tags=["Rede"])
+def reset_user_password(
+    user_id: int, payload: AdminResetPassword, db: Session = Depends(get_db)
+):
+    user = db.get(UserAccount, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="Usuário não encontrado")
+    user.password_hash = hash_password(payload.new_password)
+    db.query(AuthSession).filter(
+        AuthSession.user_id == user.id, AuthSession.revoked_at.is_(None)
+    ).update({"revoked_at": datetime.now(timezone.utc)})
+    db.commit()
+    return {"status": "ok", "message": f"Senha de {user.name} redefinida."}
+
+
+@app.get("/api/audit", response_model=list[AuditLogOut], tags=["Auditoria"])
+def list_audit_logs(
+    limit: int = 100, action: str | None = None, user_id: int | None = None,
+    db: Session = Depends(get_db),
+):
+    query = db.query(AuditLog)
+    if action:
+        query = query.filter(AuditLog.action == action)
+    if user_id:
+        query = query.filter(AuditLog.user_id == user_id)
+    return (
+        query.order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+        .limit(min(max(limit, 1), 500))
+        .all()
+    )

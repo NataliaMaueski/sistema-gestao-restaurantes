@@ -271,3 +271,47 @@ def test_login_permissions_and_unit_isolation():
 
         assert client.post("/api/auth/logout").status_code == 200
         assert client.get("/api/auth/me").status_code == 401
+
+
+def test_audit_deactivation_and_password_reset():
+    with TestClient(app) as client:
+        login(client)
+        users = client.get("/api/users", params={"include_inactive": True}).json()
+        ana = next(u for u in users if u["email"] == "ana.centro@sabor-e-gestao.local")
+
+        deactivated = client.patch(f"/api/users/{ana['id']}", json={"active": False})
+        assert deactivated.status_code == 200
+        assert deactivated.json()["active"] is False
+
+        blocked = client.post("/api/auth/login", json={
+            "email": ana["email"], "password": "ana12345"
+        })
+        assert blocked.status_code == 401
+
+        reset = client.post(
+            f"/api/users/{ana['id']}/reset-password",
+            json={"new_password": "nova-senha-123"},
+        )
+        assert reset.status_code == 200
+        reactivated = client.patch(f"/api/users/{ana['id']}", json={"active": True})
+        assert reactivated.status_code == 200
+
+        audit = client.get("/api/audit", params={"limit": 100}).json()
+        actions = {entry["action"] for entry in audit}
+        assert "login_sucesso" in actions
+        assert "login_negado" in actions
+        assert "gestao_usuario" in actions
+
+    with TestClient(app) as client:
+        session = login(client, ana["email"], "nova-senha-123")
+        assert session["user"]["active"] is True
+        assert client.get("/api/audit").status_code == 403
+        assert client.patch(f"/api/users/{ana['id']}", json={"active": False}).status_code == 403
+
+    # Restaura a senha de demonstração para os demais testes e para a usuária.
+    with TestClient(app) as client:
+        login(client)
+        client.post(
+            f"/api/users/{ana['id']}/reset-password",
+            json={"new_password": "ana12345"},
+        )

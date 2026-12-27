@@ -68,6 +68,9 @@ Depois, acesse:
 - `PUT /api/units/{id}/menu/{item_id}` — preço do prato em cada unidade
 - `POST /api/auth/login` — login com sessão temporária
 - `GET /api/auth/me`, `POST /api/auth/logout` e `/change-password` — sessão e senha
+- `PATCH /api/users/{id}` — ativar/desativar usuário e alterar função/unidade
+- `POST /api/users/{id}/reset-password` — redefinição de senha pelo admin
+- `GET /api/audit` — auditoria de logins, bloqueios e alterações
 
 ## Testes
 

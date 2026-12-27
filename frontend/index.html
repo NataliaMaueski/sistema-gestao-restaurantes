@@ -339,6 +339,9 @@
           <h2>Usuários da rede</h2>
           <p class="hint">Administradores acessam todas as unidades; os demais ficam vinculados à sua loja.</p>
           <div id="networkUsers"></div>
+          <h2 style="margin-top:24px">Auditoria recente</h2>
+          <p class="hint">Logins, acessos negados e alterações importantes ficam registrados para o admin.</p>
+          <div id="auditLogs"></div>
           <h2 style="margin-top:24px">Preço por unidade</h2>
           <form id="unitPriceForm">
             <label for="priceUnit">Unidade</label><select id="priceUnit" required></select>
@@ -483,6 +486,7 @@ function seedState(){
     waiterRanking:[{waiter:'Ana',orders:8,items:24,total:2610,average_ticket:326.25}],
     units:[{id:1,name:'Unidade Centro',city:'São Paulo'},{id:2,name:'Unidade Jardins',city:'São Paulo'}],
     users:[{id:1,unit_id:null,name:'Administração da rede',email:'admin@sabor-e-gestao.local',role:'admin'},{id:2,unit_id:1,name:'Ana Atendimento',email:'ana.centro@sabor-e-gestao.local',role:'atendente'}],
+    auditLogs:[{id:1,user_email:'admin@sabor-e-gestao.local',role:'admin',action:'login_sucesso',method:'POST',path:'/api/auth/login',status_code:200,details:'Login realizado',created_at:new Date().toISOString()}],
     network:{sales_today:0,open_orders:2,low_stock:2,units:[{unit_id:1,name:'Unidade Centro',city:'São Paulo',sales_today:0,orders_today:0,open_orders:2,occupied_tables:2,tables:12,low_stock:2,a_receber:3500,a_pagar:20140.5,users:2},{unit_id:2,name:'Unidade Jardins',city:'São Paulo',sales_today:0,orders_today:0,open_orders:0,occupied_tables:0,tables:6,low_stock:2,a_receber:0,a_pagar:0,users:2}]}
   };
 }
@@ -528,12 +532,12 @@ function formatTime(value){
 
 async function loadData(showMessage=false){
   const unitQuery = `unit_id=${selectedUnit}`;
-  const [dashboard,tables,menu,reservations,orders,tickets,ingredients,movements,stockDashboard,financeDashboard,financialEntries,cashSession,units,users,network] = await Promise.all([
+  const [dashboard,tables,menu,reservations,orders,tickets,ingredients,movements,stockDashboard,financeDashboard,financialEntries,cashSession,units,users,network,auditLogs] = await Promise.all([
     api(`/api/dashboard?${unitQuery}`), api(`/api/tables?${unitQuery}`), api(`/api/menu?${unitQuery}`),
     api(`/api/reservations?${unitQuery}`), api(`/api/orders?${unitQuery}`), api(`/api/kitchen/tickets?${unitQuery}`),
     optionalApi(`/api/ingredients?${unitQuery}`, []), optionalApi(`/api/stock/movements?limit=30&${unitQuery}`, []), optionalApi(`/api/stock/dashboard?${unitQuery}`, {}),
     optionalApi(`/api/finance/dashboard?${unitQuery}`, {}), optionalApi(`/api/finance/entries?${unitQuery}`, []), optionalApi(`/api/finance/cash-session/current?${unitQuery}`, null),
-    api('/api/units'), optionalApi('/api/users', []), optionalApi('/api/units/dashboard', {units:[]})
+    api('/api/units'), optionalApi('/api/users?include_inactive=true', []), optionalApi('/api/units/dashboard', {units:[]}), optionalApi('/api/audit?limit=30', [])
   ]);
   const reportStart = new Date(Date.now()-(reportDays-1)*864e5).toISOString().slice(0,10);
   const reportQuery = `?start=${reportStart}&unit_id=${selectedUnit}`;
@@ -576,7 +580,7 @@ async function loadData(showMessage=false){
       status:kitchenFromApi[ticket.status] || 'new', createdAt:formatTime(ticket.sent_at),
       items:ticket.items.map(item=>({id:item.id,name:item.name,qty:item.quantity,note:item.note}))
     })),
-    ingredients, movements, recipes, stockDashboard, financeDashboard, financialEntries, cashSession, report, productRanking, tableRanking, waiterRanking, units, users, network
+    ingredients, movements, recipes, stockDashboard, financeDashboard, financialEntries, cashSession, report, productRanking, tableRanking, waiterRanking, units, users, network, auditLogs
   };
   apiMode = true;
   $('#connectionStatus').textContent = 'Conectado à API';
@@ -1154,9 +1158,24 @@ function renderNetwork(){
     </button>`).join('');
 
   const unitName=id=>units.find(unit=>unit.id===id)?.name || 'Todas as unidades';
-  $('#networkUsers').innerHTML=(state.users || []).map(user=>
-    rankingRow(user.name,`${user.role} · ${unitName(user.unit_id)}<br>${user.email}`,'')
-  ).join('') || '<div class="empty">Nenhum usuário cadastrado.</div>';
+  $('#networkUsers').innerHTML=(state.users || []).map(user=>`
+    <div class="item">
+      <div><strong>${user.name}</strong>
+      <small>${user.role} · ${unitName(user.unit_id)}<br>${user.email}</small>
+      ${currentUser?.role==='admin'?`<div class="actions" style="margin-top:8px">
+        <button class="btn small ${user.active?'secondary':''}" onclick="toggleUser(${user.id},${!user.active})">${user.active?'Desativar':'Reativar'}</button>
+        <button class="btn small ghost" onclick="resetUserPassword(${user.id},'${user.name.replace(/'/g,"")}')">Redefinir senha</button>
+      </div>`:''}
+      </div>
+      <span class="status ${user.active?'livre':'ocupada'}">${user.active?'Ativo':'Inativo'}</span>
+    </div>`).join('') || '<div class="empty">Nenhum usuário cadastrado.</div>';
+
+  $('#auditLogs').innerHTML=(state.auditLogs || []).slice(0,20).map(log=>`
+    <div class="item">
+      <div><strong>${log.action.replaceAll('_',' ')}</strong>
+      <small>${log.user_email || 'sem usuário'} · ${log.role || ''}<br>${log.method} ${log.path}${log.details?` · ${log.details}`:''}<br>${formatDate(log.created_at)} às ${formatTime(log.created_at)}</small></div>
+      <span class="status ${log.status_code<400?'livre':'ocupada'}">${log.status_code}</span>
+    </div>`).join('') || '<div class="empty">Nenhum registro de auditoria.</div>';
 
   const unitOptions=units.map(unit=>`<option value="${unit.id}">${unit.name}</option>`).join('');
   $('#priceUnit').innerHTML=unitOptions;
@@ -1271,6 +1290,24 @@ $('#logoutButton').addEventListener('click',async()=>{
   $('#logoutButton').classList.add('hidden');
   showLogin();
 });
+
+
+
+async function toggleUser(userId, active){
+  await runAction(async()=>{
+    if(apiMode) await api(`/api/users/${userId}`,{method:'PATCH',body:JSON.stringify({active})});
+    else { const user=state.users.find(u=>u.id===userId); if(user) user.active=active; }
+  },active ? 'Usuário reativado.' : 'Usuário desativado e sessões encerradas.');
+}
+
+async function resetUserPassword(userId, name){
+  const password=prompt(`Nova senha para ${name} (mínimo de 8 caracteres):`);
+  if(!password) return;
+  if(password.length<8){ toast('A senha precisa ter pelo menos 8 caracteres.'); return; }
+  await runAction(async()=>{
+    if(apiMode) await api(`/api/users/${userId}/reset-password`,{method:'POST',body:JSON.stringify({new_password:password})});
+  },'Senha redefinida e sessões anteriores encerradas.');
+}
 
 
 render();
