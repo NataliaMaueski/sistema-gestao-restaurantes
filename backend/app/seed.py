@@ -22,6 +22,22 @@ MENU = [
 ]
 
 
+MENU_EN = {
+    "Burrata com tomates confit": ("Burrata with confit tomatoes", "Creamy burrata, basil pesto and artisan toast"),
+    "Carpaccio de filé": ("Beef carpaccio", "Thin slices of beef, capers, Parmesan and arugula"),
+    "Risoto de cogumelos": ("Mushroom risotto", "Arborio rice, fresh mushrooms, Parmesan and truffle oil"),
+    "Salmão grelhado": ("Grilled salmon", "Salmon, seasonal vegetables and herb butter"),
+    "Filé ao molho de vinho": ("Beef fillet with wine sauce", "Beef tenderloin, rustic mashed potatoes and red wine sauce"),
+    "Massa fresca da casa": ("House fresh pasta", "Handmade tagliatelle with tomato sauce and burrata"),
+    "Petit gâteau": ("Petit gâteau", "Warm chocolate cake with vanilla ice cream"),
+    "Cheesecake de frutas vermelhas": ("Red berry cheesecake", "Crisp base, light cream and house-made berry sauce"),
+    "Suco natural": ("Fresh juice", "Orange, passion fruit or pineapple with mint"),
+    "Água mineral": ("Mineral water", "Still or sparkling, 500 ml"),
+    "Refrigerante lata": ("Canned soft drink", "350 ml, served chilled"),
+    "Café espresso": ("Espresso", "Special house blend"),
+}
+
+
 INGREDIENTS = [
     ("Burrata", "un", "18", "6", "16.00"),
     ("Tomate cereja", "kg", "4.500", "2", "22.00"),
@@ -247,6 +263,14 @@ def seed_units(db: Session) -> None:
 
 
 def seed_database(db: Session) -> None:
+    for item in db.query(MenuItem).all():
+        translated = MENU_EN.get(item.name)
+        if translated:
+            if not item.name_en:
+                item.name_en = translated[0]
+            if not item.description_en:
+                item.description_en = translated[1]
+    db.commit()
     if db.query(RestaurantTable).first():
         seed_inventory(db)
         seed_finance(db)
@@ -257,7 +281,11 @@ def seed_database(db: Session) -> None:
     seats = [2, 2, 4, 4, 4, 6, 2, 4, 6, 8, 4, 2]
     tables = [RestaurantTable(number=i + 1, seats=seats[i]) for i in range(12)]
     menu = [
-        MenuItem(name=name, description=desc, price=Decimal(price), category=category)
+        MenuItem(
+            name=name, name_en=MENU_EN.get(name, (name, desc))[0],
+            description=desc, description_en=MENU_EN.get(name, (name, desc))[1],
+            price=Decimal(price), category=category,
+        )
         for name, desc, price, category in MENU
     ]
     db.add_all(tables + menu)

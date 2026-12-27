@@ -94,10 +94,44 @@
     @media(max-width:1050px){.layout{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,1fr)}.kitchen{grid-template-columns:1fr}}
     @media(max-width:680px){.app{padding:14px}header{align-items:flex-start;flex-direction:column}.header-actions{justify-content:flex-start}.tables{grid-template-columns:repeat(2,1fr)}.menu,.grid2{grid-template-columns:1fr}.stats{grid-template-columns:1fr 1fr}.stat strong{font-size:27px}}
     @media print{body>*{display:none}.receipt{display:block;font-family:ui-monospace,monospace;color:#000;padding:20px}.receipt h2{text-align:center}.receipt .row{display:flex;justify-content:space-between;border-bottom:1px dashed #999;padding:7px 0}}
+
+    .public-menu{max-width:980px;margin:0 auto;padding:24px 16px 48px}
+    .public-hero{background:linear-gradient(135deg,#173d2b,#2f6b4f);color:white;border-radius:24px;padding:28px;margin-bottom:18px}
+    .public-hero h1{margin:0 0 8px;font-size:2.2rem}.public-hero p{margin:0;opacity:.92}
+    .public-controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:18px 0}
+    .public-controls .btn[aria-pressed="true"]{outline:3px solid var(--gold);outline-offset:2px}
+    .public-category{margin:28px 0 12px;font-size:1.5rem}
+    .public-item{display:flex;justify-content:space-between;gap:18px;background:white;border:1px solid var(--border);border-radius:16px;padding:18px;margin-bottom:12px}
+    .public-item h3{margin:0 0 6px}.public-item p{margin:0;color:var(--muted)}
+    .public-price{font-weight:800;white-space:nowrap}.public-item .actions{margin-top:12px}
+    .skip-link{position:absolute;left:-9999px}.skip-link:focus{left:16px;top:16px;background:white;padding:10px;z-index:100}
   </style>
 </head>
 <body>
-<div class="app">
+
+<section id="publicMenu" class="public-menu hidden" aria-labelledby="publicMenuTitle">
+  <a class="skip-link" href="#publicMenuItems">Ir para os itens do cardápio</a>
+  <div class="public-hero">
+    <h1 id="publicMenuTitle">Cardápio virtual</h1>
+    <p id="publicMenuSubtitle">Sabor &amp; Gestão</p>
+  </div>
+  <div class="public-controls" aria-label="Acessibilidade e idioma">
+    <button class="btn" id="audioToggle" type="button" aria-pressed="false">🔇 Ativar áudio</button>
+    <button class="btn secondary" id="audioReadAll" type="button">▶ Ouvir cardápio completo</button>
+    <button class="btn ghost" id="audioStop" type="button">⏹ Parar áudio</button>
+    <button class="btn secondary" id="langPt" type="button" aria-pressed="true">Português</button>
+    <button class="btn secondary" id="langEn" type="button" aria-pressed="false">English</button>
+    <button class="btn ghost" id="fontDecrease" type="button" aria-label="Diminuir tamanho da letra">A−</button>
+    <button class="btn ghost" id="fontIncrease" type="button" aria-label="Aumentar tamanho da letra">A+</button>
+  </div>
+  <label for="publicUnit" id="publicUnitLabel">Unidade</label>
+  <select id="publicUnit"></select>
+  <label for="publicSearch" id="publicSearchLabel" style="margin-top:14px">Buscar prato ou bebida</label>
+  <input id="publicSearch" type="search" placeholder="Buscar no cardápio..." />
+  <p class="hint" id="audioHint">Ative o áudio para ouvir o cardápio. Cada item também tem um botão para ouvir somente aquele prato.</p>
+  <div id="publicMenuItems" tabindex="-1"></div>
+</section>
+<div class="app" id="internalApp">
   <header>
     <div class="brand">
       <div class="logo" aria-hidden="true">🍽️</div>
@@ -191,6 +225,15 @@
       <div class="card">
         <h2>Cardápio da unidade</h2>
         <p class="hint">Selecione uma mesa no salão e toque em um item para lançar na comanda. Aqui você também pode pesquisar pratos e bebidas.</p>
+        <div class="item" style="margin-bottom:14px">
+          <div><strong>Cardápio virtual do cliente</strong>
+          <small>Português/inglês, com narração em áudio para acessibilidade. Use este link no QR Code das mesas.</small>
+          <small id="publicMenuLink"></small></div>
+          <div class="actions">
+            <button class="btn small" type="button" onclick="openPublicMenu()">Abrir</button>
+            <button class="btn small secondary" type="button" onclick="copyPublicMenuLink()">Copiar link</button>
+          </div>
+        </div>
         <input id="menuSearch" placeholder="Buscar no cardápio..." />
         <div class="categories" id="menuCategories"></div>
         <div class="menu" id="fullMenu"></div>
@@ -701,7 +744,7 @@ function renderFullMenu(){
   $('#fullMenu').innerHTML=filtered.length ? filtered.map(menuCard).join('') : '<div class="empty">Nenhum item encontrado.</div>';
 }
 
-function render(){ renderStats(); renderTables(); renderDetail(); renderReservations(); renderKitchen(); renderFullMenu(); renderStock(); renderFinance(); renderReports(); renderNetwork(); }
+function render(){ const link=$('#publicMenuLink'); if(link) link.textContent=publicMenuUrl(); renderStats(); renderTables(); renderDetail(); renderReservations(); renderKitchen(); renderFullMenu(); renderStock(); renderFinance(); renderReports(); renderNetwork(); }
 function selectTable(id){ state.selectedTable=id; render(); }
 function setCategory(cat){ state.category=cat; render(); }
 
@@ -1310,6 +1353,150 @@ async function resetUserPassword(userId, name){
 }
 
 
+
+let publicLang = new URLSearchParams(location.search).get('lang') === 'en' ? 'en' : 'pt';
+let publicAudioEnabled = false;
+let publicMenuData = {unit:null, items:[]};
+let publicFontScale = 1;
+
+function publicMenuUrl(){
+  return `${location.origin}/cardapio?unit=${selectedUnit}`;
+}
+function openPublicMenu(){ window.open(publicMenuUrl(),'_blank','noopener'); }
+async function copyPublicMenuLink(){
+  try { await navigator.clipboard.writeText(publicMenuUrl()); toast('Link do cardápio virtual copiado.'); }
+  catch(e) { toast(publicMenuUrl()); }
+}
+function isPublicMenuPage(){
+  return location.pathname === '/cardapio' || new URLSearchParams(location.search).has('cardapio');
+}
+function publicText(pt,en){ return publicLang === 'en' ? en : pt; }
+function publicItemName(item){ return publicLang === 'en' ? (item.name_en || item.name) : item.name; }
+function publicItemDescription(item){ return publicLang === 'en' ? (item.description_en || item.description) : item.description; }
+function publicCategory(item){ return publicLang === 'en' ? (item.category_en || item.category) : item.category; }
+function speakText(text){
+  if(!publicAudioEnabled || !('speechSynthesis' in window)) return;
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.lang = publicLang === 'en' ? 'en-US' : 'pt-BR';
+  utterance.rate = 0.92;
+  const voice = speechSynthesis.getVoices().find(v=>v.lang.toLowerCase().startsWith(utterance.lang.slice(0,2)));
+  if(voice) utterance.voice = voice;
+  speechSynthesis.speak(utterance);
+}
+function stopPublicAudio(){
+  if('speechSynthesis' in window) speechSynthesis.cancel();
+}
+function setPublicAudio(enabled, announce=true){
+  publicAudioEnabled = enabled;
+  const button = $('#audioToggle');
+  button.setAttribute('aria-pressed', String(enabled));
+  button.textContent = enabled
+    ? publicText('🔊 Áudio ativado','🔊 Audio on')
+    : publicText('🔇 Ativar áudio','🔇 Turn audio on');
+  if(!enabled) stopPublicAudio();
+  else if(announce) speakText(publicText(
+    'Áudio ativado. Toque em ouvir cardápio completo ou no botão de áudio de cada item.',
+    'Audio is on. Tap listen to the full menu or the audio button on any item.'
+  ));
+}
+function spokenPrice(value){
+  const amount = Number(value).toFixed(2).replace('.', publicLang === 'en' ? '.' : ',');
+  return publicLang === 'en' ? `${amount} Brazilian reais` : `${amount} reais`;
+}
+function speakPublicItem(itemId){
+  const item = publicMenuData.items.find(i=>i.id===itemId);
+  if(!item) return;
+  if(!publicAudioEnabled) setPublicAudio(true,false);
+  stopPublicAudio();
+  speakText(`${publicItemName(item)}. ${publicItemDescription(item)}. ${spokenPrice(item.price)}.`);
+}
+function readFullPublicMenu(){
+  if(!publicAudioEnabled) setPublicAudio(true,false);
+  stopPublicAudio();
+  speakText(publicText(
+    `Cardápio da ${publicMenuData.unit?.name || 'unidade'}.`,
+    `Menu for ${publicMenuData.unit?.name || 'this location'}.`
+  ));
+  let lastCategory = '';
+  publicMenuData.items.forEach(item=>{
+    const category = publicCategory(item);
+    if(category !== lastCategory){
+      speakText(category);
+      lastCategory = category;
+    }
+    speakText(`${publicItemName(item)}. ${publicItemDescription(item)}. ${spokenPrice(item.price)}.`);
+  });
+}
+function renderPublicMenu(){
+  document.documentElement.lang = publicLang === 'en' ? 'en' : 'pt-BR';
+  $('#publicMenuTitle').textContent = publicText('Cardápio virtual','Virtual menu');
+  $('#publicMenuSubtitle').textContent = publicMenuData.unit
+    ? `Sabor & Gestão · ${publicMenuData.unit.name} · ${publicMenuData.unit.address || ''}`
+    : 'Sabor & Gestão';
+  $('#audioReadAll').textContent = publicText('▶ Ouvir cardápio completo','▶ Listen to the full menu');
+  $('#audioStop').textContent = publicText('⏹ Parar áudio','⏹ Stop audio');
+  $('#langPt').setAttribute('aria-pressed',String(publicLang==='pt'));
+  $('#langEn').setAttribute('aria-pressed',String(publicLang==='en'));
+  $('#publicUnitLabel').textContent = publicText('Unidade','Location');
+  $('#publicSearchLabel').textContent = publicText('Buscar prato ou bebida','Search for a dish or drink');
+  $('#publicSearch').placeholder = publicText('Buscar no cardápio...','Search the menu...');
+  $('#audioHint').textContent = publicText(
+    'Ative o áudio para ouvir o cardápio. Cada item também tem um botão para ouvir somente aquele prato.',
+    'Turn audio on to listen to the menu. Each item also has a button to hear only that dish.'
+  );
+  setPublicAudio(publicAudioEnabled,false);
+  const query = ($('#publicSearch').value || '').toLowerCase();
+  const items = publicMenuData.items.filter(item=>
+    `${item.name} ${item.name_en} ${item.description} ${item.description_en}`.toLowerCase().includes(query)
+  );
+  let lastCategory = '';
+  $('#publicMenuItems').innerHTML = items.map(item=>{
+    const category = publicCategory(item);
+    const heading = category !== lastCategory ? `<h2 class="public-category">${category}</h2>` : '';
+    lastCategory = category;
+    return `${heading}<article class="public-item">
+      <div><h3>${publicItemName(item)}</h3><p>${publicItemDescription(item)}</p>
+      <div class="actions"><button class="btn small secondary" type="button" onclick="speakPublicItem(${item.id})" aria-label="${publicText('Ouvir','Listen to')} ${publicItemName(item)}">🔊 ${publicText('Ouvir este item','Listen to this item')}</button></div></div>
+      <div class="public-price">${money(item.price)}</div>
+    </article>`;
+  }).join('') || `<div class="empty">${publicText('Nenhum item encontrado.','No items found.')}</div>`;
+  $('#publicMenu').style.fontSize = `${publicFontScale}rem`;
+}
+async function loadPublicMenu(unitId){
+  const response = await fetch(`/api/public/menu${unitId?`?unit_id=${unitId}`:''}`);
+  if(!response.ok) throw new Error('Não foi possível carregar o cardápio.');
+  publicMenuData = await response.json();
+  renderPublicMenu();
+}
+async function initPublicMenu(){
+  $('#internalApp').classList.add('hidden');
+  $('#publicMenu').classList.remove('hidden');
+  hideLogin();
+  const params = new URLSearchParams(location.search);
+  try {
+    const units = await (await fetch('/api/public/units')).json();
+    $('#publicUnit').innerHTML = units.map(unit=>`<option value="${unit.id}">${unit.name}</option>`).join('');
+    const requested = Number(params.get('unit')) || units[0]?.id;
+    $('#publicUnit').value = requested;
+    await loadPublicMenu(requested);
+  } catch(error) {
+    $('#publicMenuItems').innerHTML = `<div class="empty">${error.message}</div>`;
+  }
+}
+$('#audioToggle').addEventListener('click',()=>setPublicAudio(!publicAudioEnabled));
+$('#audioReadAll').addEventListener('click',readFullPublicMenu);
+$('#audioStop').addEventListener('click',stopPublicAudio);
+$('#langPt').addEventListener('click',()=>{ stopPublicAudio(); publicLang='pt'; renderPublicMenu(); if(publicAudioEnabled) speakText('Idioma alterado para português.'); });
+$('#langEn').addEventListener('click',()=>{ stopPublicAudio(); publicLang='en'; renderPublicMenu(); if(publicAudioEnabled) speakText('Language changed to English.'); });
+$('#publicUnit').addEventListener('change',event=>loadPublicMenu(Number(event.target.value)).catch(error=>toast(error.message)));
+$('#publicSearch').addEventListener('input',renderPublicMenu);
+$('#fontIncrease').addEventListener('click',()=>{ publicFontScale=Math.min(1.5,publicFontScale+0.1); renderPublicMenu(); });
+$('#fontDecrease').addEventListener('click',()=>{ publicFontScale=Math.max(0.85,publicFontScale-0.1); renderPublicMenu(); });
+
+
+if(isPublicMenuPage()){
+  initPublicMenu();
+} else {
 render();
 (async()=>{
   const restored=await restoreSession();
@@ -1331,7 +1518,9 @@ render();
     }
   }
 })();
+}
 setInterval(()=>{
+  if(isPublicMenuPage()) return;
   const editing=['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName);
   if(apiMode && !editing && !$('#closeDialog').open) loadData().catch(()=>{});
 },20000);

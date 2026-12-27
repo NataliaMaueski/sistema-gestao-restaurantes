@@ -315,3 +315,21 @@ def test_audit_deactivation_and_password_reset():
             f"/api/users/{ana['id']}/reset-password",
             json={"new_password": "ana12345"},
         )
+
+
+def test_public_bilingual_menu_without_login():
+    with TestClient(app) as client:
+        units = client.get("/api/public/units")
+        assert units.status_code == 200
+        assert len(units.json()) >= 2
+
+        menu = client.get("/api/public/menu", params={"unit_id": units.json()[0]["id"]})
+        assert menu.status_code == 200
+        items = menu.json()["items"]
+        risotto = next(item for item in items if item["name"] == "Risoto de cogumelos")
+        assert risotto["name_en"] == "Mushroom risotto"
+        assert risotto["category_en"] == "Main courses"
+        assert "password" not in str(menu.json()).lower()
+
+        # O cardápio é público, mas a operação interna continua protegida.
+        assert client.get("/api/dashboard").status_code == 401

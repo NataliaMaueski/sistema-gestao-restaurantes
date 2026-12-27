@@ -28,7 +28,9 @@ class MenuItem(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(160), nullable=False)
+    name_en = Column(String(160), nullable=False, default="")
     description = Column(Text, nullable=False, default="")
+    description_en = Column(Text, nullable=False, default="")
     price = Column(Numeric(10, 2), nullable=False)
     category = Column(String(80), nullable=False, index=True)
     active = Column(Boolean, nullable=False, default=True)

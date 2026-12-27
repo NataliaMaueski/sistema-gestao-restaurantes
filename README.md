@@ -71,6 +71,8 @@ Depois, acesse:
 - `PATCH /api/users/{id}` — ativar/desativar usuário e alterar função/unidade
 - `POST /api/users/{id}/reset-password` — redefinição de senha pelo admin
 - `GET /api/audit` — auditoria de logins, bloqueios e alterações
+- `GET /api/public/menu?unit_id=1` — cardápio virtual público, bilíngue e acessível
+- `/cardapio?unit=1` — página do cliente para QR Code, com áudio em português/inglês
 
 ## Testes
 

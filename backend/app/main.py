@@ -37,6 +37,7 @@ from .schemas import (
     OrderItemCreate,
     OrderItemQuantityUpdate,
     OrderOut,
+    PublicMenuOut,
     RecipeItemOut,
     RecipeReplace,
     ReservationCreate,
@@ -71,6 +72,10 @@ async def lifespan(app: FastAPI):
         "financial_entries": [("unit_id", "INTEGER NOT NULL DEFAULT 1")],
         "cash_sessions": [("unit_id", "INTEGER NOT NULL DEFAULT 1")],
         "user_accounts": [("password_hash", "VARCHAR(300)")],
+        "menu_items": [
+            ("name_en", "VARCHAR(160) NOT NULL DEFAULT ''"),
+            ("description_en", "TEXT NOT NULL DEFAULT ''"),
+        ],
     }
     inspector = inspect(engine)
     with engine.begin() as connection:
@@ -181,7 +186,7 @@ def role_allowed(user: dict, method: str, path: str) -> bool:
 @app.middleware("http")
 async def authentication_middleware(request: Request, call_next):
     path = request.url.path
-    if not path.startswith("/api/") or path == "/api/auth/login":
+    if not path.startswith("/api/") or path == "/api/auth/login" or path.startswith("/api/public/"):
         return await call_next(request)
     authorization = request.headers.get("authorization", "")
     token = authorization[7:] if authorization.lower().startswith("bearer ") else ""
@@ -320,6 +325,13 @@ def root():
     if FRONTEND_INDEX.exists():
         return FileResponse(FRONTEND_INDEX)
     return {"message": "Sistema de Gestão para Restaurantes API"}
+
+
+@app.get("/cardapio", include_in_schema=False)
+def public_menu_page():
+    if FRONTEND_INDEX.exists():
+        return FileResponse(FRONTEND_INDEX)
+    return {"message": "Cardápio virtual"}
 
 
 @app.get("/health", tags=["Sistema"])
@@ -1429,3 +1441,53 @@ def list_audit_logs(
         .limit(min(max(limit, 1), 500))
         .all()
     )
+
+
+CATEGORY_EN = {
+    "Entradas": "Starters",
+    "Pratos principais": "Main courses",
+    "Sobremesas": "Desserts",
+    "Bebidas": "Drinks",
+}
+
+
+@app.get("/api/public/units", response_model=list[UnitOut], tags=["Cardápio virtual"])
+def public_units(db: Session = Depends(get_db)):
+    return db.query(Unit).filter_by(active=True).order_by(Unit.id).all()
+
+
+@app.get("/api/public/menu", response_model=PublicMenuOut, tags=["Cardápio virtual"])
+def public_menu(unit_id: int | None = None, db: Session = Depends(get_db)):
+    unit = (
+        db.get(Unit, unit_id)
+        if unit_id
+        else db.query(Unit).filter_by(active=True).order_by(Unit.id).first()
+    )
+    if not unit or not unit.active:
+        raise HTTPException(status_code=404, detail="Unidade não encontrada")
+    prices = {
+        row.menu_item_id: row.price
+        for row in db.query(UnitMenuPrice).filter_by(unit_id=unit.id).all()
+    }
+    items = (
+        db.query(MenuItem)
+        .filter_by(active=True)
+        .order_by(MenuItem.category, MenuItem.name)
+        .all()
+    )
+    return {
+        "unit": unit,
+        "items": [
+            {
+                "id": item.id,
+                "name": item.name,
+                "name_en": item.name_en or item.name,
+                "description": item.description,
+                "description_en": item.description_en or item.description,
+                "category": item.category,
+                "category_en": CATEGORY_EN.get(item.category, item.category),
+                "price": prices.get(item.id, item.price),
+            }
+            for item in items
+        ],
+    }
