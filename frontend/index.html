@@ -442,10 +442,10 @@
       <label for="loginEmail">E-mail</label>
       <input id="loginEmail" type="email" required autocomplete="username" value="admin@sabor-e-gestao.local" />
       <label for="loginPassword">Senha</label>
-      <input id="loginPassword" type="password" required autocomplete="current-password" value="admin123" />
+      <input id="loginPassword" type="password" required autocomplete="current-password" placeholder="Senha de demonstração" />
       <button class="btn" style="width:100%;margin-top:18px" type="submit">Entrar</button>
     </form>
-    <p class="muted small" style="margin-top:16px">Contas de demonstração: admin/admin123 · Ana atendente/ana12345 · Carla gerente/carla123 · Diego cozinha/diego123. Troque as senhas antes de usar com clientes reais.</p>
+    <p class="muted small" style="margin-top:16px">Ambiente de demonstração local. Consulte as contas de teste no README e troque todas as senhas antes de usar com clientes reais.</p>
   </div>
 </div>
 
@@ -1276,11 +1276,11 @@ $('#unitPriceForm').addEventListener('submit',async event=>{
 
 
 function showLogin(){
-  $('#loginOverlay').style.display='flex';
+  $('#loginOverlay').classList.remove('hidden'); $('#loginOverlay').style.display='flex';
 }
 
 function hideLogin(){
-  $('#loginOverlay').style.display='none';
+  $('#loginOverlay').style.display='none'; $('#loginOverlay').classList.add('hidden');
 }
 
 function applyPermissions(){

@@ -1,28 +1,66 @@
-# Sistema de Gestão para Restaurantes
+# Sabor & Gestão — Sistema de Gestão para Restaurantes
 
-Sistema modular para operação de restaurantes, desenvolvido em Python com FastAPI e acesso web responsivo/PWA para computador, terminal e Android.
+Sistema web modular para restaurantes e redes, desenvolvido com **Python/FastAPI**, banco de dados relacional e interface responsiva para computador, terminal e celular.
 
-## Objetivo
+O projeto cobre a operação completa de uma unidade — salão, comandas, cozinha, reservas, estoque, financeiro, caixa e relatórios — e evolui para gestão multiunidade, com permissões por função, auditoria e cardápio virtual acessível para os clientes.
 
-Começar por um módulo operacional em uma unidade e evoluir, após validação, para estoque, financeiro, relatórios e gestão de rede/multiunidade.
+![Salão e comandas](docs/screenshots/01-salao-comandas.svg)
 
-## Módulos planejados
+## Destaques
 
-1. **Operação** — mesas, reservas, cardápio, comandas, pedidos, tela da cozinha, impressão de comanda e fechamento simples.
-2. **Estoque** — insumos, fichas técnicas, baixa automática, estoque mínimo e inventário simples.
-3. **Financeiro e pagamentos** — caixa, contas a pagar/receber, Pix por gateway e cartão conforme o serviço utilizado.
-4. **Relatórios** — vendas por período, produto, mesa e atendente, ticket médio e exportação.
-5. **Rede/multiunidade** — unidades, usuários por unidade, cardápio/preços por loja e painel central consolidado.
+- **Salão e comandas:** mapa de mesas, reservas, lançamento de itens com observações, impressão e fechamento com taxa de serviço.
+- **Cozinha:** tela de produção com pedidos novos, em preparo e prontos.
+- **Estoque:** insumos, fichas técnicas, baixa automática, alertas de mínimo, movimentações e valor em estoque.
+- **Financeiro:** receitas automáticas das comandas, contas a pagar/receber, vencidos, recebimentos por forma de pagamento e conferência de caixa.
+- **Relatórios:** vendas por período, ticket médio, rankings de produtos, mesas e atendentes e exportação CSV.
+- **Multiunidade:** unidades separadas, usuários e preços por loja e painel central consolidado.
+- **Segurança:** login individual, permissões por função e unidade, sessões revogáveis, auditoria, desativação de usuários e redefinição de senha pelo admin.
+- **Cardápio virtual acessível:** QR Code por mesa, português/inglês, botão para ativar/desativar áudio, narração completa ou por item, busca e ajuste do tamanho da letra.
 
-## Estrutura inicial
+## Telas do sistema
 
-```text
-backend/    API em Python/FastAPI
-frontend/   Interface web responsiva/PWA
-docs/       Escopo e decisões do projeto
+| Cozinha | Estoque |
+|---|---|
+| ![Tela da cozinha](docs/screenshots/02-cozinha.svg) | ![Estoque e fichas técnicas](docs/screenshots/03-estoque.svg) |
+
+| Financeiro | Relatórios |
+|---|---|
+| ![Financeiro e caixa](docs/screenshots/04-financeiro.svg) | ![Relatórios gerenciais](docs/screenshots/05-relatorios.svg) |
+
+| Rede e auditoria | Cardápio e QR Codes |
+|---|---|
+| ![Painel da rede e auditoria](docs/screenshots/06-rede-auditoria.svg) | ![Cardápio e QR Codes das mesas](docs/screenshots/07-cardapio-qr-codes.svg) |
+
+### Cardápio virtual do cliente
+
+O cliente acessa pelo QR Code da mesa, sem login, escolhe português ou inglês e pode ouvir o cardápio com a voz do próprio aparelho.
+
+| Português com áudio acessível | English |
+|---|---|
+| ![Cardápio virtual em português](docs/screenshots/08-cardapio-virtual-acessivel.svg) | ![Virtual menu in English](docs/screenshots/09-cardapio-virtual-english.svg) |
+
+## Arquitetura
+
+```mermaid
+flowchart LR
+    Equipe[Equipe do restaurante] --> Web[Interface web responsiva]
+    Cliente[Cliente na mesa] --> QR[QR Code]
+    QR --> Publico[Cardápio virtual público]
+    Web --> API[API FastAPI]
+    Publico --> API
+    API --> DB[(SQLite local / MySQL em produção)]
+    API --> Auditoria[Auditoria e permissões]
 ```
 
-## Como rodar o backend
+```text
+backend/    API em Python/FastAPI, regras de negócio e testes
+frontend/   Interface web responsiva
+docs/       Escopo, segurança, acessibilidade e capturas de tela
+```
+
+## Como executar localmente
+
+Pré-requisito: Python 3.11 ou superior.
 
 ```bash
 cd backend
@@ -32,48 +70,27 @@ pip install -r requirements.txt
 uvicorn app.main:app --reload
 ```
 
-Na primeira execução, o sistema cria o banco local e cadastra dados de demonstração: 12 mesas, cardápio, reservas e comandas abertas.
+No Windows, ative o ambiente com `.venv\Scripts\activate`.
 
 Depois, acesse:
 
-- `http://127.0.0.1:8000/` — protótipo visual do Módulo 1
-- `http://127.0.0.1:8000/health` — verificação da API
+- `http://127.0.0.1:8000/` — sistema interno
+- `http://127.0.0.1:8000/cardapio?unit=1&table=4` — cardápio virtual do cliente
 - `http://127.0.0.1:8000/docs` — documentação interativa da API
+- `http://127.0.0.1:8000/health` — verificação da API
 
-## API do Módulo 1
+Na primeira execução, o sistema cria o banco local e dados fictícios de demonstração: duas unidades, mesas, cardápio bilíngue, reservas, comandas, estoque, financeiro e histórico de vendas.
 
-- `GET /api/dashboard` — resumo da operação
-- `GET/POST /api/tables` — mesas
-- `GET/POST /api/menu` — cardápio
-- `GET/POST /api/reservations` — reservas, check-in e cancelamento
-- `GET/POST /api/orders` — comandas
-- `POST /api/orders/{id}/items` — lançamento de itens
-- `POST /api/orders/{id}/send-to-kitchen` — envio para a cozinha
-- `GET /api/kitchen/tickets` — pedidos em produção
-- `PATCH /api/kitchen/items/{id}/status` — avanço do preparo
-- `POST /api/orders/{id}/close` — fechamento com pagamento e taxa de serviço
-- `GET/POST /api/ingredients` — insumos e alertas de estoque mínimo
-- `POST /api/ingredients/{id}/movements` — entradas, saídas e ajustes
-- `GET/PUT /api/menu/{id}/recipe` — ficha técnica de cada prato
-- `GET /api/stock/dashboard` — resumo e valor do estoque
-- `GET /api/finance/dashboard` — receitas, despesas, resultado e contas pendentes
-- `GET/POST /api/finance/entries` — contas a pagar e a receber
-- `POST /api/finance/cash-session/open` e `/close` — abertura e fechamento de caixa
-- `GET /api/reports/sales` — vendas por período, dia e forma de pagamento
-- `GET /api/reports/products`, `/tables` e `/waiters` — rankings gerenciais
-- `GET /api/reports/export.csv` — exportação das vendas para Excel
-- `GET/POST /api/units` — unidades da rede
-- `GET /api/units/dashboard` — painel central consolidado
-- `GET/POST /api/users` — usuários por unidade e administradores da rede
-- `PUT /api/units/{id}/menu/{item_id}` — preço do prato em cada unidade
-- `POST /api/auth/login` — login com sessão temporária
-- `GET /api/auth/me`, `POST /api/auth/logout` e `/change-password` — sessão e senha
-- `PATCH /api/users/{id}` — ativar/desativar usuário e alterar função/unidade
-- `POST /api/users/{id}/reset-password` — redefinição de senha pelo admin
-- `GET /api/audit` — auditoria de logins, bloqueios e alterações
-- `GET /api/public/menu?unit_id=1` — cardápio virtual público, bilíngue e acessível
-- `/cardapio?unit=1` — página do cliente para QR Code, com áudio em português/inglês
-- `GET /api/public/tables/{id}/qr.svg` — QR Code individual da mesa
+### Contas de demonstração local
+
+| Função | E-mail | Senha |
+|---|---|---|
+| Admin | `admin@sabor-e-gestao.local` | `admin123` |
+| Atendente | `ana.centro@sabor-e-gestao.local` | `ana12345` |
+| Gerente | `carla.jardins@sabor-e-gestao.local` | `carla123` |
+| Cozinha | `diego.jardins@sabor-e-gestao.local` | `diego123` |
+
+> Estas contas servem apenas para demonstração local. Troque todas as senhas antes de publicar uma instância ou cadastrar dados reais.
 
 ## Testes
 
@@ -83,15 +100,26 @@ pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
-## Configuração
+A suíte cobre operação, estoque, financeiro, relatórios, multiunidade, login, permissões, auditoria, desativação de usuários, cardápio público bilíngue e QR Codes.
 
-Copie `.env.example` para `.env` e ajuste os valores locais. Nunca envie senhas, tokens ou chaves reais para o GitHub.
+## Configuração e produção
 
-## Status
+Copie `.env.example` para `.env` e ajuste os valores do ambiente. Em produção, use MySQL, HTTPS, domínio próprio, backups automáticos e segredos fora do Git. Nunca envie senhas, tokens, chaves de gateway ou certificados fiscais para o repositório.
 
-Módulos 1 a 5 com login e permissões por função/unidade, interface visual ligada à API Python/FastAPI e ao banco de dados: operação, estoque, financeiro, relatórios e rede multiunidade com seletor de loja, preços por loja e painel central consolidado. Ao abrir `frontend/index.html` sem o servidor, a tela entra em modo demonstração temporário.
+Consulte também:
 
+- [Login, permissões e auditoria](docs/login-e-permissoes.md)
+- [Cardápio virtual acessível e QR Codes](docs/cardapio-virtual-acessivel.md)
+- [Segurança](SECURITY.md)
 
-## Login de demonstração
+## Limites atuais e próximos passos
 
-Ao abrir pelo servidor, entre com `admin@sabor-e-gestao.local` / `admin123`. Outras contas e a matriz de permissões estão em `docs/login-e-permissoes.md`. Troque as senhas de demonstração antes de usar dados reais.
+O sistema registra formas de pagamento, mas a cobrança real depende da integração com o gateway ou maquininha do restaurante. Emissão de NFC-e, impressão automática em modelo específico de impressora e delivery completo são integrações planejadas conforme fornecedor e API.
+
+## Autora
+
+Projeto desenvolvido por **Natalia Maueski** como sistema modular para restaurantes e peça de portfólio em Python/FastAPI.
+
+## Licença
+
+Todos os direitos reservados. O código é disponibilizado para avaliação profissional e portfólio; uso, cópia, modificação ou distribuição comercial dependem de autorização prévia por escrito. Consulte [LICENSE](LICENSE).

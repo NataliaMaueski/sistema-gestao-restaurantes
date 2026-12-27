@@ -19,7 +19,7 @@ Permitir que a mesma rede opere várias lojas com dados separados por unidade e 
 
 ## Observação sobre acesso
 
-Esta etapa cadastra usuários e funções. O login com senha, permissões por tela e recuperação de acesso devem ser a próxima camada de segurança antes de uso real com dados de clientes.
+Usuários e funções são protegidos por login com senha, permissões por função/unidade, auditoria e desativação pelo admin. As senhas de demonstração devem ser trocadas antes de uso real com dados de clientes.
 
 ## Endpoints
 
