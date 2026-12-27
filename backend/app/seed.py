@@ -3,7 +3,7 @@ from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
-from .models import MenuItem, Order, OrderItem, Reservation, RestaurantTable
+from .models import Ingredient, MenuItem, Order, OrderItem, RecipeItem, Reservation, RestaurantTable, StockMovement
 
 MENU = [
     ("Burrata com tomates confit", "Burrata cremosa, pesto de manjericão e torrada artesanal", "54.00", "Entradas"),
@@ -21,8 +21,72 @@ MENU = [
 ]
 
 
+INGREDIENTS = [
+    ("Burrata", "un", "18", "6", "16.00"),
+    ("Tomate cereja", "kg", "4.500", "2", "22.00"),
+    ("Filé mignon", "kg", "8.200", "3", "89.00"),
+    ("Arroz arbóreo", "kg", "6.000", "2", "18.00"),
+    ("Cogumelos frescos", "kg", "1.200", "1.500", "64.00"),
+    ("Parmesão", "kg", "2.400", "0.800", "95.00"),
+    ("Salmão", "kg", "5.600", "2", "78.00"),
+    ("Massa fresca", "kg", "4.000", "1.500", "28.00"),
+    ("Chocolate meio amargo", "kg", "3.000", "1", "52.00"),
+    ("Sorvete de baunilha", "L", "4.000", "1.500", "24.00"),
+    ("Laranja", "kg", "12.000", "5", "7.00"),
+    ("Água mineral 500 ml", "un", "48", "24", "2.20"),
+    ("Refrigerante lata", "un", "36", "24", "3.10"),
+    ("Café em grãos", "kg", "0.700", "1", "68.00"),
+]
+
+RECIPES = {
+    "Burrata com tomates confit": [("Burrata", "1"), ("Tomate cereja", "0.120")],
+    "Carpaccio de filé": [("Filé mignon", "0.120"), ("Parmesão", "0.030")],
+    "Risoto de cogumelos": [("Arroz arbóreo", "0.090"), ("Cogumelos frescos", "0.120"), ("Parmesão", "0.040")],
+    "Salmão grelhado": [("Salmão", "0.220")],
+    "Filé ao molho de vinho": [("Filé mignon", "0.250")],
+    "Massa fresca da casa": [("Massa fresca", "0.160"), ("Tomate cereja", "0.100"), ("Burrata", "0.500")],
+    "Petit gâteau": [("Chocolate meio amargo", "0.080"), ("Sorvete de baunilha", "0.120")],
+    "Suco natural": [("Laranja", "0.350")],
+    "Água mineral": [("Água mineral 500 ml", "1")],
+    "Refrigerante lata": [("Refrigerante lata", "1")],
+    "Café espresso": [("Café em grãos", "0.018")],
+}
+
+
+def seed_inventory(db: Session) -> None:
+    if db.query(Ingredient).first():
+        return
+    ingredients = {}
+    for name, unit, stock, minimum, cost in INGREDIENTS:
+        ingredient = Ingredient(
+            name=name, unit=unit, current_stock=Decimal(stock),
+            min_stock=Decimal(minimum), cost_per_unit=Decimal(cost),
+        )
+        ingredients[name] = ingredient
+        db.add(ingredient)
+    db.flush()
+    menu_by_name = {item.name: item for item in db.query(MenuItem).all()}
+    for dish, recipe in RECIPES.items():
+        menu_item = menu_by_name.get(dish)
+        if not menu_item:
+            continue
+        for ingredient_name, quantity in recipe:
+            db.add(RecipeItem(
+                menu_item_id=menu_item.id,
+                ingredient_id=ingredients[ingredient_name].id,
+                quantity=Decimal(quantity),
+            ))
+    for ingredient in ingredients.values():
+        db.add(StockMovement(
+            ingredient_id=ingredient.id, movement_type="entrada",
+            quantity=ingredient.current_stock, reason="Estoque inicial de demonstração",
+        ))
+    db.commit()
+
+
 def seed_database(db: Session) -> None:
     if db.query(RestaurantTable).first():
+        seed_inventory(db)
         return
 
     seats = [2, 2, 4, 4, 4, 6, 2, 4, 6, 8, 4, 2]
@@ -101,3 +165,4 @@ def seed_database(db: Session) -> None:
         ]
     )
     db.commit()
+    seed_inventory(db)

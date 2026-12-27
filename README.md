@@ -52,6 +52,10 @@ Depois, acesse:
 - `GET /api/kitchen/tickets` — pedidos em produção
 - `PATCH /api/kitchen/items/{id}/status` — avanço do preparo
 - `POST /api/orders/{id}/close` — fechamento com pagamento e taxa de serviço
+- `GET/POST /api/ingredients` — insumos e alertas de estoque mínimo
+- `POST /api/ingredients/{id}/movements` — entradas, saídas e ajustes
+- `GET/PUT /api/menu/{id}/recipe` — ficha técnica de cada prato
+- `GET /api/stock/dashboard` — resumo e valor do estoque
 
 ## Testes
 
@@ -67,4 +71,4 @@ Copie `.env.example` para `.env` e ajuste os valores locais. Nunca envie senhas,
 
 ## Status
 
-Módulo 1 — Operação com interface visual ligada à API Python/FastAPI e ao banco de dados: mesas, cardápio, reservas, comandas, cozinha e fechamento de conta sincronizados, com dados de demonstração e testes automatizados. Ao abrir `frontend/index.html` sem o servidor, a tela entra em modo demonstração temporário.
+Módulos 1 e 2 com interface visual ligada à API Python/FastAPI e ao banco de dados: operação do salão/cozinha/caixa e estoque com fichas técnicas, alertas de mínimo e baixa automática ao enviar pedidos para a cozinha. Ao abrir `frontend/index.html` sem o servidor, a tela entra em modo demonstração temporário.

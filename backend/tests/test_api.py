@@ -71,3 +71,40 @@ def test_reservation_flow():
         check_in = client.post(f"/api/reservations/{reservations[0]['id']}/check-in")
         assert check_in.status_code == 200
         assert check_in.json()["status"] == "aberta"
+
+
+def test_inventory_and_automatic_deduction():
+    with TestClient(app) as client:
+        ingredients = client.get("/api/ingredients").json()
+        assert len(ingredients) >= 14
+        mushrooms = next(i for i in ingredients if i["name"] == "Cogumelos frescos")
+        assert mushrooms["low_stock"] is True
+        assert client.get("/api/stock/dashboard").json()["abaixo_do_minimo"] >= 1
+
+        entry = client.post(
+            f"/api/ingredients/{mushrooms['id']}/movements",
+            json={"movement_type": "entrada", "quantity": "2", "reason": "Compra teste"},
+        )
+        assert entry.status_code == 200
+        stock_before_sale = float(entry.json()["current_stock"])
+
+        table = next(t for t in client.get("/api/tables").json() if t["number"] == 2)
+        risotto = next(
+            i for i in client.get("/api/menu").json() if i["name"] == "Risoto de cogumelos"
+        )
+        recipe = client.get(f"/api/menu/{risotto['id']}/recipe").json()
+        assert any(item["ingredient_id"] == mushrooms["id"] for item in recipe)
+
+        order = client.post("/api/orders", json={"table_id": table["id"]}).json()
+        client.post(
+            f"/api/orders/{order['id']}/items",
+            json={"menu_item_id": risotto["id"], "quantity": 2},
+        )
+        assert client.post(f"/api/orders/{order['id']}/send-to-kitchen").status_code == 200
+
+        updated = next(
+            i for i in client.get("/api/ingredients").json() if i["id"] == mushrooms["id"]
+        )
+        assert float(updated["current_stock"]) == stock_before_sale - 0.24
+        movements = client.get("/api/stock/movements").json()
+        assert any(m["movement_type"] == "venda" for m in movements)

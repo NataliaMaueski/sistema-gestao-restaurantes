@@ -96,3 +96,61 @@ class KitchenStatusUpdate(BaseModel):
 class CloseOrder(BaseModel):
     payment_method: Literal["Pix", "Cartão de crédito", "Cartão de débito", "Dinheiro"]
     service_fee_rate: Decimal = Field(default=Decimal("0.10"), ge=0, le=1)
+
+
+class IngredientCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=160)
+    unit: Literal["kg", "g", "L", "ml", "un", "cx", "pct"] = "un"
+    current_stock: Decimal = Field(default=Decimal("0"), ge=0)
+    min_stock: Decimal = Field(default=Decimal("0"), ge=0)
+    cost_per_unit: Decimal = Field(default=Decimal("0"), ge=0)
+
+
+class IngredientUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=160)
+    unit: Literal["kg", "g", "L", "ml", "un", "cx", "pct"] | None = None
+    min_stock: Decimal | None = Field(default=None, ge=0)
+    cost_per_unit: Decimal | None = Field(default=None, ge=0)
+    active: bool | None = None
+
+
+class IngredientOut(IngredientCreate):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    active: bool
+    low_stock: bool = False
+    stock_value: Decimal = Decimal("0")
+
+
+class StockMovementCreate(BaseModel):
+    movement_type: Literal["entrada", "saida", "ajuste"]
+    quantity: Decimal
+    reason: str = ""
+
+
+class StockMovementOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    ingredient_id: int
+    movement_type: str
+    quantity: Decimal
+    reason: str
+    order_item_id: int | None
+    created_at: datetime
+
+
+class RecipeItemIn(BaseModel):
+    ingredient_id: int
+    quantity: Decimal = Field(gt=0)
+
+
+class RecipeReplace(BaseModel):
+    items: list[RecipeItemIn]
+
+
+class RecipeItemOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    menu_item_id: int
+    ingredient_id: int
+    quantity: Decimal

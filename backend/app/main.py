@@ -6,13 +6,16 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
-from sqlalchemy import func
+from sqlalchemy import func, inspect, text
 from sqlalchemy.orm import Session, joinedload
 
 from .database import Base, SessionLocal, engine, get_db
-from .models import MenuItem, Order, OrderItem, Reservation, RestaurantTable
+from .models import Ingredient, MenuItem, Order, OrderItem, RecipeItem, Reservation, RestaurantTable, StockMovement
 from .schemas import (
     CloseOrder,
+    IngredientCreate,
+    IngredientOut,
+    IngredientUpdate,
     KitchenStatusUpdate,
     MenuItemCreate,
     MenuItemOut,
@@ -20,8 +23,12 @@ from .schemas import (
     OrderItemCreate,
     OrderItemQuantityUpdate,
     OrderOut,
+    RecipeItemOut,
+    RecipeReplace,
     ReservationCreate,
     ReservationOut,
+    StockMovementCreate,
+    StockMovementOut,
     TableCreate,
     TableOut,
     TableStatusUpdate,
@@ -34,6 +41,12 @@ FRONTEND_INDEX = Path(__file__).resolve().parents[2] / "frontend" / "index.html"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
+    columns = {column["name"] for column in inspect(engine).get_columns("order_items")}
+    if "stock_deducted" not in columns:
+        with engine.begin() as connection:
+            connection.execute(text(
+                "ALTER TABLE order_items ADD COLUMN stock_deducted BOOLEAN NOT NULL DEFAULT 0"
+            ))
     with SessionLocal() as db:
         seed_database(db)
     yield
@@ -80,6 +93,33 @@ def open_order_for_table(db: Session, table_id: int) -> Order | None:
         .order_by(Order.opened_at.desc())
         .first()
     )
+
+
+def ingredient_out(ingredient: Ingredient) -> IngredientOut:
+    data = IngredientOut.model_validate(ingredient)
+    data.low_stock = ingredient.current_stock <= ingredient.min_stock
+    data.stock_value = (ingredient.current_stock * ingredient.cost_per_unit).quantize(Decimal("0.01"))
+    return data
+
+
+def apply_stock_delta(db: Session, item: OrderItem, quantity_delta: int, reason: str) -> None:
+    """quantity_delta positivo consome estoque; negativo devolve."""
+    if quantity_delta == 0:
+        return
+    recipe = db.query(RecipeItem).filter_by(menu_item_id=item.menu_item_id).all()
+    for recipe_item in recipe:
+        ingredient = db.get(Ingredient, recipe_item.ingredient_id)
+        if not ingredient:
+            continue
+        movement_quantity = -(recipe_item.quantity * Decimal(quantity_delta))
+        ingredient.current_stock += movement_quantity
+        db.add(StockMovement(
+            ingredient_id=ingredient.id,
+            movement_type="venda" if quantity_delta > 0 else "estorno",
+            quantity=movement_quantity,
+            reason=reason,
+            order_item_id=item.id,
+        ))
 
 
 @app.get("/", include_in_schema=False)
@@ -288,6 +328,11 @@ def update_order_item_quantity(
     item = next((entry for entry in order.items if entry.id == item_id), None)
     if not item:
         raise HTTPException(status_code=404, detail="Item da comanda não encontrado")
+    if item.stock_deducted:
+        apply_stock_delta(
+            db, item, payload.quantity - item.quantity,
+            f"Ajuste de quantidade na comanda {order.id}",
+        )
     if payload.quantity == 0:
         db.delete(item)
     else:
@@ -302,6 +347,8 @@ def delete_order_item(order_id: int, item_id: int, db: Session = Depends(get_db)
     item = next((entry for entry in order.items if entry.id == item_id), None)
     if not item:
         raise HTTPException(status_code=404, detail="Item da comanda não encontrado")
+    if item.stock_deducted:
+        apply_stock_delta(db, item, -item.quantity, f"Item removido da comanda {order.id}")
     db.delete(item)
     db.commit()
     return Response(status_code=204)
@@ -317,6 +364,9 @@ def send_order_to_kitchen(order_id: int, db: Session = Depends(get_db)):
     for item in pending:
         item.kitchen_status = "novo"
         item.sent_at = now
+        if not item.stock_deducted:
+            apply_stock_delta(db, item, item.quantity, f"Venda da comanda {order.id}")
+            item.stock_deducted = True
     db.commit()
     return get_order_or_404(db, order.id)
 
@@ -395,3 +445,129 @@ def close_order(order_id: int, payload: CloseOrder, db: Session = Depends(get_db
     order.table.status = "livre"
     db.commit()
     return get_order_or_404(db, order.id)
+
+
+@app.get("/api/stock/dashboard", tags=["Estoque"])
+def stock_dashboard(db: Session = Depends(get_db)):
+    ingredients = db.query(Ingredient).filter_by(active=True).all()
+    today = datetime.now(timezone.utc).date()
+    return {
+        "insumos": len(ingredients),
+        "abaixo_do_minimo": sum(1 for i in ingredients if i.current_stock <= i.min_stock),
+        "valor_em_estoque": sum(
+            (i.current_stock * i.cost_per_unit for i in ingredients), Decimal("0")
+        ).quantize(Decimal("0.01")),
+        "movimentacoes_hoje": db.query(StockMovement)
+        .filter(func.date(StockMovement.created_at) == today)
+        .count(),
+    }
+
+
+@app.get("/api/ingredients", response_model=list[IngredientOut], tags=["Estoque"])
+def list_ingredients(low_stock: bool = False, db: Session = Depends(get_db)):
+    ingredients = (
+        db.query(Ingredient).filter_by(active=True).order_by(Ingredient.name).all()
+    )
+    if low_stock:
+        ingredients = [i for i in ingredients if i.current_stock <= i.min_stock]
+    return [ingredient_out(i) for i in ingredients]
+
+
+@app.post("/api/ingredients", response_model=IngredientOut, status_code=201, tags=["Estoque"])
+def create_ingredient(payload: IngredientCreate, db: Session = Depends(get_db)):
+    if db.query(Ingredient).filter_by(name=payload.name).first():
+        raise HTTPException(status_code=409, detail="Já existe um insumo com este nome")
+    ingredient = Ingredient(**payload.model_dump())
+    db.add(ingredient)
+    db.flush()
+    if ingredient.current_stock:
+        db.add(StockMovement(
+            ingredient_id=ingredient.id, movement_type="entrada",
+            quantity=ingredient.current_stock, reason="Estoque inicial",
+        ))
+    db.commit()
+    db.refresh(ingredient)
+    return ingredient_out(ingredient)
+
+
+@app.patch("/api/ingredients/{ingredient_id}", response_model=IngredientOut, tags=["Estoque"])
+def update_ingredient(
+    ingredient_id: int, payload: IngredientUpdate, db: Session = Depends(get_db)
+):
+    ingredient = db.get(Ingredient, ingredient_id)
+    if not ingredient:
+        raise HTTPException(status_code=404, detail="Insumo não encontrado")
+    for field, value in payload.model_dump(exclude_unset=True).items():
+        setattr(ingredient, field, value)
+    db.commit()
+    db.refresh(ingredient)
+    return ingredient_out(ingredient)
+
+
+@app.post(
+    "/api/ingredients/{ingredient_id}/movements",
+    response_model=IngredientOut,
+    tags=["Estoque"],
+)
+def create_stock_movement(
+    ingredient_id: int, payload: StockMovementCreate, db: Session = Depends(get_db)
+):
+    ingredient = db.get(Ingredient, ingredient_id)
+    if not ingredient:
+        raise HTTPException(status_code=404, detail="Insumo não encontrado")
+    if payload.movement_type == "entrada":
+        if payload.quantity <= 0:
+            raise HTTPException(status_code=422, detail="A entrada precisa ser maior que zero")
+        delta = payload.quantity
+    elif payload.movement_type == "saida":
+        if payload.quantity <= 0:
+            raise HTTPException(status_code=422, detail="A saída precisa ser maior que zero")
+        delta = -payload.quantity
+    else:
+        if payload.quantity == 0:
+            raise HTTPException(status_code=422, detail="O ajuste não pode ser zero")
+        delta = payload.quantity
+    ingredient.current_stock += delta
+    db.add(StockMovement(
+        ingredient_id=ingredient.id, movement_type=payload.movement_type,
+        quantity=delta, reason=payload.reason or payload.movement_type.capitalize(),
+    ))
+    db.commit()
+    db.refresh(ingredient)
+    return ingredient_out(ingredient)
+
+
+@app.get("/api/stock/movements", response_model=list[StockMovementOut], tags=["Estoque"])
+def list_stock_movements(limit: int = 50, db: Session = Depends(get_db)):
+    return (
+        db.query(StockMovement)
+        .order_by(StockMovement.created_at.desc(), StockMovement.id.desc())
+        .limit(min(max(limit, 1), 200))
+        .all()
+    )
+
+
+@app.get("/api/menu/{menu_item_id}/recipe", response_model=list[RecipeItemOut], tags=["Estoque"])
+def get_recipe(menu_item_id: int, db: Session = Depends(get_db)):
+    if not db.get(MenuItem, menu_item_id):
+        raise HTTPException(status_code=404, detail="Item do cardápio não encontrado")
+    return db.query(RecipeItem).filter_by(menu_item_id=menu_item_id).all()
+
+
+@app.put("/api/menu/{menu_item_id}/recipe", response_model=list[RecipeItemOut], tags=["Estoque"])
+def replace_recipe(
+    menu_item_id: int, payload: RecipeReplace, db: Session = Depends(get_db)
+):
+    if not db.get(MenuItem, menu_item_id):
+        raise HTTPException(status_code=404, detail="Item do cardápio não encontrado")
+    for item in payload.items:
+        if not db.get(Ingredient, item.ingredient_id):
+            raise HTTPException(status_code=404, detail="Insumo da ficha técnica não encontrado")
+    db.query(RecipeItem).filter_by(menu_item_id=menu_item_id).delete()
+    recipe = [
+        RecipeItem(menu_item_id=menu_item_id, ingredient_id=item.ingredient_id, quantity=item.quantity)
+        for item in payload.items
+    ]
+    db.add_all(recipe)
+    db.commit()
+    return db.query(RecipeItem).filter_by(menu_item_id=menu_item_id).all()

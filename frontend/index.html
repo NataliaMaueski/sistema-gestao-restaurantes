@@ -125,6 +125,7 @@
     <button class="tab" data-view="reservas">📅 Reservas</button>
     <button class="tab" data-view="cozinha">👩‍🍳 Cozinha</button>
     <button class="tab" data-view="cardapio">📖 Cardápio</button>
+    <button class="tab" data-view="estoque">📦 Estoque</button>
   </nav>
 
   <main>
@@ -190,6 +191,63 @@
         <div class="menu" id="fullMenu"></div>
       </div>
     </section>
+    <section id="view-estoque" class="view hidden">
+      <div class="card" style="margin-bottom:16px">
+        <h2>Estoque e fichas técnicas</h2>
+        <p class="hint">Quando um pedido é enviado para a cozinha, os insumos da ficha técnica são baixados automaticamente.</p>
+        <div id="stockSummary" class="stats" style="margin:16px 0 0"></div>
+      </div>
+      <div class="layout">
+        <div class="card">
+          <h2>Insumos</h2>
+          <p class="hint">Itens abaixo do estoque mínimo aparecem com alerta para compra.</p>
+          <div id="ingredients"></div>
+          <h2 style="margin-top:24px">Movimentações recentes</h2>
+          <div id="stockMovements"></div>
+        </div>
+        <aside>
+          <div class="card" style="margin-bottom:16px">
+            <h2>Movimentar estoque</h2>
+            <form id="stockMovementForm">
+              <label for="movementIngredient">Insumo</label><select id="movementIngredient" required></select>
+              <div class="grid2">
+                <div><label for="movementType">Tipo</label><select id="movementType"><option value="entrada">Entrada</option><option value="saida">Saída</option><option value="ajuste">Ajuste (+/-)</option></select></div>
+                <div><label for="movementQty">Quantidade</label><input id="movementQty" type="number" step="0.001" required placeholder="Ex.: 2" /></div>
+              </div>
+              <label for="movementReason">Motivo</label><input id="movementReason" placeholder="Compra, perda, inventário..." />
+              <button class="btn" style="width:100%;margin-top:16px" type="submit">Salvar movimentação</button>
+            </form>
+          </div>
+          <div class="card" style="margin-bottom:16px">
+            <h2>Ficha técnica</h2>
+            <p class="hint">Defina quanto de cada insumo um prato consome.</p>
+            <label for="recipeDish">Prato</label><select id="recipeDish"></select>
+            <div id="recipeItems" style="margin:14px 0"></div>
+            <form id="recipeForm">
+              <label for="recipeIngredient">Insumo</label><select id="recipeIngredient" required></select>
+              <label for="recipeQty">Quantidade por prato</label><input id="recipeQty" type="number" min="0.001" step="0.001" required placeholder="Ex.: 0,120" />
+              <button class="btn secondary" style="width:100%;margin-top:16px" type="submit">Adicionar à ficha</button>
+            </form>
+          </div>
+          <div class="card">
+            <h2>Novo insumo</h2>
+            <form id="ingredientForm">
+              <label for="ingredientName">Nome</label><input id="ingredientName" required placeholder="Ex.: Queijo muçarela" />
+              <div class="grid2">
+                <div><label for="ingredientUnit">Unidade</label><select id="ingredientUnit"><option>kg</option><option>g</option><option>L</option><option>ml</option><option selected>un</option><option>cx</option><option>pct</option></select></div>
+                <div><label for="ingredientStock">Estoque inicial</label><input id="ingredientStock" type="number" min="0" step="0.001" value="0" required /></div>
+              </div>
+              <div class="grid2">
+                <div><label for="ingredientMin">Estoque mínimo</label><input id="ingredientMin" type="number" min="0" step="0.001" value="0" required /></div>
+                <div><label for="ingredientCost">Custo por unidade</label><input id="ingredientCost" type="number" min="0" step="0.01" value="0" required /></div>
+              </div>
+              <button class="btn" style="width:100%;margin-top:16px" type="submit">Cadastrar insumo</button>
+            </form>
+          </div>
+        </aside>
+      </div>
+    </section>
+
   </main>
 
   <footer id="dataMode">Conectando à API...</footer>
@@ -258,7 +316,15 @@ function seedState(){
       {id:1,name:'Mariana Costa',tableId:7,table:7,people:2,time:'19:30',notes:'Mesa perto da janela',status:'confirmada'},
       {id:2,name:'Família Almeida',tableId:10,table:10,people:7,time:'20:00',notes:'Aniversário',status:'confirmada'}
     ],
-    tickets:[{id:101,table:4,status:'preparing',createdAt:'19:16',items:[{id:1,name:'Risoto de cogumelos',qty:1,note:'Sem parmesão'}]}]
+    tickets:[{id:101,table:4,status:'preparing',createdAt:'19:16',items:[{id:1,name:'Risoto de cogumelos',qty:1,note:'Sem parmesão'}]}],
+    ingredients:[
+      {id:1,name:'Burrata',unit:'un',current_stock:18,min_stock:6,cost_per_unit:16,low_stock:false,stock_value:288},
+      {id:5,name:'Cogumelos frescos',unit:'kg',current_stock:1.2,min_stock:1.5,cost_per_unit:64,low_stock:true,stock_value:76.8},
+      {id:14,name:'Café em grãos',unit:'kg',current_stock:0.7,min_stock:1,cost_per_unit:68,low_stock:true,stock_value:47.6}
+    ],
+    recipes:{3:[{ingredient_id:5,quantity:0.12}]},
+    movements:[{id:1,ingredient_id:5,movement_type:'entrada',quantity:1.2,reason:'Estoque inicial de demonstração',created_at:new Date().toISOString()}],
+    stockDashboard:{insumos:3,abaixo_do_minimo:2,valor_em_estoque:412.4,movimentacoes_hoje:1}
   };
 }
 
@@ -295,10 +361,14 @@ function formatTime(value){
 }
 
 async function loadData(showMessage=false){
-  const [dashboard,tables,menu,reservations,orders,tickets] = await Promise.all([
+  const [dashboard,tables,menu,reservations,orders,tickets,ingredients,movements,stockDashboard] = await Promise.all([
     api('/api/dashboard'), api('/api/tables'), api('/api/menu'),
-    api('/api/reservations'), api('/api/orders'), api('/api/kitchen/tickets')
+    api('/api/reservations'), api('/api/orders'), api('/api/kitchen/tickets'),
+    api('/api/ingredients'), api('/api/stock/movements?limit=30'), api('/api/stock/dashboard')
   ]);
+  const recipeLists = await Promise.all(menu.map(item=>api(`/api/menu/${item.id}/recipe`)));
+  const recipes = {};
+  menu.forEach((item,index)=>{ recipes[item.id]=recipeLists[index]; });
   const selectedTable = state.selectedTable;
   const category = state.category;
   menuItems = menu.map(item=>({id:item.id,name:item.name,desc:item.description,price:Number(item.price),cat:item.category}));
@@ -330,7 +400,8 @@ async function loadData(showMessage=false){
       id:ticket.order_id, table:tableNumber(ticket.table_id),
       status:kitchenFromApi[ticket.status] || 'new', createdAt:formatTime(ticket.sent_at),
       items:ticket.items.map(item=>({id:item.id,name:item.name,qty:item.quantity,note:item.note}))
-    }))
+    })),
+    ingredients, movements, recipes, stockDashboard
   };
   apiMode = true;
   $('#connectionStatus').textContent = 'Conectado à API';
@@ -451,7 +522,7 @@ function renderFullMenu(){
   $('#fullMenu').innerHTML=filtered.length ? filtered.map(menuCard).join('') : '<div class="empty">Nenhum item encontrado.</div>';
 }
 
-function render(){ renderStats(); renderTables(); renderDetail(); renderReservations(); renderKitchen(); renderFullMenu(); }
+function render(){ renderStats(); renderTables(); renderDetail(); renderReservations(); renderKitchen(); renderFullMenu(); renderStock(); }
 function selectTable(id){ state.selectedTable=id; render(); }
 function setCategory(cat){ state.category=cat; render(); }
 
@@ -627,6 +698,117 @@ $('#reservationForm').addEventListener('submit',async event=>{
   },`Reserva de ${name} salva para a mesa ${table.number}.`);
   event.target.reset(); $('#resPeople').value=2; $('#resTime').value='20:00';
 });
+
+
+const formatQty = value => Number(value || 0).toLocaleString('pt-BR',{maximumFractionDigits:3});
+const ingredientById = id => state.ingredients.find(i=>i.id===Number(id));
+
+function renderStock(){
+  const summary=state.stockDashboard || {};
+  $('#stockSummary').innerHTML=`
+    <div class="stat"><span>Insumos cadastrados</span><strong>${summary.insumos ?? state.ingredients.length}</strong></div>
+    <div class="stat"><span>Abaixo do mínimo</span><strong>${summary.abaixo_do_minimo ?? state.ingredients.filter(i=>i.low_stock).length}</strong></div>
+    <div class="stat"><span>Valor em estoque</span><strong>${money(summary.valor_em_estoque)}</strong></div>
+    <div class="stat"><span>Movimentações hoje</span><strong>${summary.movimentacoes_hoje ?? 0}</strong></div>`;
+
+  $('#ingredients').innerHTML=state.ingredients.length ? state.ingredients.map(ingredient=>`
+    <div class="item">
+      <div><strong>${ingredient.name}</strong>
+      <small>Estoque: ${formatQty(ingredient.current_stock)} ${ingredient.unit} · mínimo ${formatQty(ingredient.min_stock)} ${ingredient.unit}<br>Custo ${money(ingredient.cost_per_unit)}/${ingredient.unit}</small></div>
+      <div style="text-align:right"><span class="status ${ingredient.low_stock?'reservada':'livre'}">${ingredient.low_stock?'Comprar':'OK'}</span><br><strong>${money(ingredient.stock_value)}</strong></div>
+    </div>`).join('') : '<div class="empty">Nenhum insumo cadastrado.</div>';
+
+  $('#stockMovements').innerHTML=state.movements.length ? state.movements.slice(0,10).map(movement=>{
+    const ingredient=ingredientById(movement.ingredient_id);
+    const sign=Number(movement.quantity)>0?'+':'';
+    return `<div class="item"><div><strong>${ingredient?.name || 'Insumo'}</strong><small>${movement.movement_type} · ${movement.reason || ''}<br>${formatTime(movement.created_at)}</small></div><strong>${sign}${formatQty(movement.quantity)} ${ingredient?.unit || ''}</strong></div>`;
+  }).join('') : '<div class="empty">Nenhuma movimentação registrada.</div>';
+
+  const ingredientOptions=state.ingredients.map(i=>`<option value="${i.id}">${i.name} (${i.unit})</option>`).join('');
+  const movementCurrent=$('#movementIngredient').value;
+  const recipeIngredientCurrent=$('#recipeIngredient').value;
+  $('#movementIngredient').innerHTML=ingredientOptions;
+  $('#recipeIngredient').innerHTML=ingredientOptions;
+  if(state.ingredients.some(i=>String(i.id)===movementCurrent)) $('#movementIngredient').value=movementCurrent;
+  if(state.ingredients.some(i=>String(i.id)===recipeIngredientCurrent)) $('#recipeIngredient').value=recipeIngredientCurrent;
+
+  const dishCurrent=$('#recipeDish').value;
+  $('#recipeDish').innerHTML=menuItems.map(item=>`<option value="${item.id}">${item.name}</option>`).join('');
+  if(menuItems.some(i=>String(i.id)===dishCurrent)) $('#recipeDish').value=dishCurrent;
+  renderRecipe();
+}
+
+function renderRecipe(){
+  const dishId=Number($('#recipeDish').value || menuItems[0]?.id);
+  const recipe=state.recipes?.[dishId] || [];
+  $('#recipeItems').innerHTML=recipe.length ? recipe.map(item=>{
+    const ingredient=ingredientById(item.ingredient_id);
+    return `<div class="item"><div><strong>${ingredient?.name || 'Insumo'}</strong><small>${formatQty(item.quantity)} ${ingredient?.unit || ''} por prato</small></div><button class="btn small secondary" onclick="removeRecipeItem(${dishId},${item.ingredient_id})">Remover</button></div>`;
+  }).join('') : '<div class="empty">Este prato ainda não tem ficha técnica.</div>';
+}
+
+async function saveRecipe(dishId, items, message){
+  await runAction(async()=>{
+    if(apiMode) await api(`/api/menu/${dishId}/recipe`,{method:'PUT',body:JSON.stringify({items})});
+    else state.recipes[dishId]=items;
+  },message);
+}
+
+async function removeRecipeItem(dishId, ingredientId){
+  const items=(state.recipes[dishId] || []).filter(i=>i.ingredient_id!==ingredientId)
+    .map(i=>({ingredient_id:i.ingredient_id,quantity:String(i.quantity)}));
+  await saveRecipe(dishId,items,'Ficha técnica atualizada.');
+}
+
+
+$('#recipeDish').addEventListener('change',renderRecipe);
+$('#stockMovementForm').addEventListener('submit',async event=>{
+  event.preventDefault();
+  const ingredientId=Number($('#movementIngredient').value);
+  const type=$('#movementType').value;
+  const quantity=$('#movementQty').value;
+  const reason=$('#movementReason').value.trim();
+  await runAction(async()=>{
+    if(apiMode){
+      await api(`/api/ingredients/${ingredientId}/movements`,{method:'POST',body:JSON.stringify({
+        movement_type:type,quantity,reason
+      })});
+    } else {
+      const ingredient=ingredientById(ingredientId);
+      const delta=type==='entrada'?Number(quantity):type==='saida'?-Number(quantity):Number(quantity);
+      ingredient.current_stock=Number(ingredient.current_stock)+delta;
+      ingredient.low_stock=ingredient.current_stock<=ingredient.min_stock;
+      ingredient.stock_value=ingredient.current_stock*ingredient.cost_per_unit;
+      state.movements.unshift({id:Date.now(),ingredient_id:ingredientId,movement_type:type,quantity:delta,reason,created_at:new Date().toISOString()});
+    }
+  },'Movimentação de estoque salva.');
+  event.target.reset();
+});
+$('#ingredientForm').addEventListener('submit',async event=>{
+  event.preventDefault();
+  const payload={
+    name:$('#ingredientName').value.trim(),unit:$('#ingredientUnit').value,
+    current_stock:$('#ingredientStock').value,min_stock:$('#ingredientMin').value,
+    cost_per_unit:$('#ingredientCost').value
+  };
+  await runAction(async()=>{
+    if(apiMode) await api('/api/ingredients',{method:'POST',body:JSON.stringify(payload)});
+    else state.ingredients.push({id:Date.now(),...payload,current_stock:Number(payload.current_stock),min_stock:Number(payload.min_stock),cost_per_unit:Number(payload.cost_per_unit),low_stock:Number(payload.current_stock)<=Number(payload.min_stock),stock_value:Number(payload.current_stock)*Number(payload.cost_per_unit)});
+  },'Insumo cadastrado.');
+  event.target.reset(); $('#ingredientStock').value=0; $('#ingredientMin').value=0; $('#ingredientCost').value=0;
+});
+$('#recipeForm').addEventListener('submit',async event=>{
+  event.preventDefault();
+  const dishId=Number($('#recipeDish').value);
+  const ingredientId=Number($('#recipeIngredient').value);
+  const quantity=$('#recipeQty').value;
+  const items=(state.recipes[dishId] || []).filter(i=>i.ingredient_id!==ingredientId)
+    .map(i=>({ingredient_id:i.ingredient_id,quantity:String(i.quantity)}));
+  items.push({ingredient_id:ingredientId,quantity});
+  await saveRecipe(dishId,items,'Ficha técnica atualizada.');
+  $('#recipeQty').value='';
+});
+
 
 render();
 loadData().catch(()=>{

@@ -78,6 +78,48 @@ class OrderItem(Base):
     kitchen_status = Column(String(30), nullable=False, default="pendente", index=True)
     created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
     sent_at = Column(DateTime(timezone=True), nullable=True)
+    stock_deducted = Column(Boolean, nullable=False, default=False)
 
     order = relationship("Order", back_populates="items")
     menu_item = relationship("MenuItem")
+
+
+class Ingredient(Base):
+    __tablename__ = "ingredients"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(160), unique=True, nullable=False, index=True)
+    unit = Column(String(20), nullable=False, default="un")
+    current_stock = Column(Numeric(12, 3), nullable=False, default=0)
+    min_stock = Column(Numeric(12, 3), nullable=False, default=0)
+    cost_per_unit = Column(Numeric(10, 2), nullable=False, default=0)
+    active = Column(Boolean, nullable=False, default=True)
+
+    recipe_items = relationship("RecipeItem", back_populates="ingredient")
+    movements = relationship("StockMovement", back_populates="ingredient")
+
+
+class RecipeItem(Base):
+    __tablename__ = "recipe_items"
+
+    id = Column(Integer, primary_key=True, index=True)
+    menu_item_id = Column(Integer, ForeignKey("menu_items.id"), nullable=False, index=True)
+    ingredient_id = Column(Integer, ForeignKey("ingredients.id"), nullable=False)
+    quantity = Column(Numeric(12, 3), nullable=False)
+
+    menu_item = relationship("MenuItem")
+    ingredient = relationship("Ingredient", back_populates="recipe_items")
+
+
+class StockMovement(Base):
+    __tablename__ = "stock_movements"
+
+    id = Column(Integer, primary_key=True, index=True)
+    ingredient_id = Column(Integer, ForeignKey("ingredients.id"), nullable=False, index=True)
+    movement_type = Column(String(30), nullable=False)
+    quantity = Column(Numeric(12, 3), nullable=False)
+    reason = Column(Text, nullable=False, default="")
+    order_item_id = Column(Integer, nullable=True, index=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+    ingredient = relationship("Ingredient", back_populates="movements")
