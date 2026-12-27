@@ -32,7 +32,34 @@ pip install -r requirements.txt
 uvicorn app.main:app --reload
 ```
 
-Depois, acesse `http://127.0.0.1:8000/health` para confirmar que a API está no ar e `http://127.0.0.1:8000/docs` para ver a documentação automática.
+Na primeira execução, o sistema cria o banco local e cadastra dados de demonstração: 12 mesas, cardápio, reservas e comandas abertas.
+
+Depois, acesse:
+
+- `http://127.0.0.1:8000/` — protótipo visual do Módulo 1
+- `http://127.0.0.1:8000/health` — verificação da API
+- `http://127.0.0.1:8000/docs` — documentação interativa da API
+
+## API do Módulo 1
+
+- `GET /api/dashboard` — resumo da operação
+- `GET/POST /api/tables` — mesas
+- `GET/POST /api/menu` — cardápio
+- `GET/POST /api/reservations` — reservas, check-in e cancelamento
+- `GET/POST /api/orders` — comandas
+- `POST /api/orders/{id}/items` — lançamento de itens
+- `POST /api/orders/{id}/send-to-kitchen` — envio para a cozinha
+- `GET /api/kitchen/tickets` — pedidos em produção
+- `PATCH /api/kitchen/items/{id}/status` — avanço do preparo
+- `POST /api/orders/{id}/close` — fechamento com pagamento e taxa de serviço
+
+## Testes
+
+```bash
+cd backend
+pip install -r requirements-dev.txt
+python -m pytest -q
+```
 
 ## Configuração
 
@@ -40,4 +67,4 @@ Copie `.env.example` para `.env` e ajuste os valores locais. Nunca envie senhas,
 
 ## Status
 
-Protótipo clicável do Módulo 1 — Operação disponível em `frontend/index.html`, com mapa do salão, comandas, reservas, tela da cozinha, impressão e fechamento de conta usando dados de demonstração.
+Protótipo clicável do Módulo 1 — Operação disponível em `frontend/index.html` e API funcional em Python/FastAPI com banco de dados, dados de demonstração e testes automatizados. A próxima etapa é ligar a interface visual à API para sincronizar salão, cozinha e caixa em tempo real.

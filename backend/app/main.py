@@ -1,17 +1,397 @@
-from fastapi import FastAPI
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from decimal import Decimal
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, HTTPException, Response
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from sqlalchemy import func
+from sqlalchemy.orm import Session, joinedload
+
+from .database import Base, SessionLocal, engine, get_db
+from .models import MenuItem, Order, OrderItem, Reservation, RestaurantTable
+from .schemas import (
+    CloseOrder,
+    KitchenStatusUpdate,
+    MenuItemCreate,
+    MenuItemOut,
+    OrderCreate,
+    OrderItemCreate,
+    OrderItemQuantityUpdate,
+    OrderOut,
+    ReservationCreate,
+    ReservationOut,
+    TableCreate,
+    TableOut,
+    TableStatusUpdate,
+)
+from .seed import seed_database
+
+FRONTEND_INDEX = Path(__file__).resolve().parents[2] / "frontend" / "index.html"
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    Base.metadata.create_all(bind=engine)
+    with SessionLocal() as db:
+        seed_database(db)
+    yield
+
 
 app = FastAPI(
     title="Sistema de Gestão para Restaurantes",
     description="API modular para operação, estoque, financeiro, relatórios e multiunidade.",
-    version="0.1.0",
+    version="0.2.0",
+    lifespan=lifespan,
+)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 
-@app.get("/")
-def root() -> dict[str, str]:
+def get_table_or_404(db: Session, table_id: int) -> RestaurantTable:
+    table = db.get(RestaurantTable, table_id)
+    if not table:
+        raise HTTPException(status_code=404, detail="Mesa não encontrada")
+    return table
+
+
+def get_order_or_404(db: Session, order_id: int) -> Order:
+    order = (
+        db.query(Order)
+        .options(joinedload(Order.items).joinedload(OrderItem.menu_item))
+        .filter(Order.id == order_id)
+        .first()
+    )
+    if not order:
+        raise HTTPException(status_code=404, detail="Comanda não encontrada")
+    return order
+
+
+def open_order_for_table(db: Session, table_id: int) -> Order | None:
+    return (
+        db.query(Order)
+        .filter(Order.table_id == table_id, Order.status.in_(["aberta", "conta"]))
+        .order_by(Order.opened_at.desc())
+        .first()
+    )
+
+
+@app.get("/", include_in_schema=False)
+def root():
+    if FRONTEND_INDEX.exists():
+        return FileResponse(FRONTEND_INDEX)
     return {"message": "Sistema de Gestão para Restaurantes API"}
 
 
-@app.get("/health")
+@app.get("/health", tags=["Sistema"])
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/api/dashboard", tags=["Operação"])
+def dashboard(db: Session = Depends(get_db)):
+    today = datetime.now(timezone.utc).date()
+    sales = (
+        db.query(func.coalesce(func.sum(Order.total), 0))
+        .filter(Order.status == "fechada", func.date(Order.closed_at) == today)
+        .scalar()
+    )
+    return {
+        "mesas_livres": db.query(RestaurantTable).filter_by(status="livre").count(),
+        "mesas_ocupadas": db.query(RestaurantTable)
+        .filter(RestaurantTable.status.in_(["ocupada", "conta"]))
+        .count(),
+        "pedidos_cozinha": db.query(OrderItem)
+        .filter(OrderItem.kitchen_status.in_(["novo", "preparando"]))
+        .count(),
+        "vendas_fechadas_hoje": Decimal(sales),
+    }
+
+
+@app.get("/api/tables", response_model=list[TableOut], tags=["Mesas"])
+def list_tables(db: Session = Depends(get_db)):
+    return db.query(RestaurantTable).order_by(RestaurantTable.number).all()
+
+
+@app.post("/api/tables", response_model=TableOut, status_code=201, tags=["Mesas"])
+def create_table(payload: TableCreate, db: Session = Depends(get_db)):
+    if db.query(RestaurantTable).filter_by(number=payload.number).first():
+        raise HTTPException(status_code=409, detail="Já existe uma mesa com este número")
+    table = RestaurantTable(**payload.model_dump())
+    db.add(table)
+    db.commit()
+    db.refresh(table)
+    return table
+
+
+@app.patch("/api/tables/{table_id}/status", response_model=TableOut, tags=["Mesas"])
+def update_table_status(
+    table_id: int, payload: TableStatusUpdate, db: Session = Depends(get_db)
+):
+    table = get_table_or_404(db, table_id)
+    table.status = payload.status
+    db.commit()
+    db.refresh(table)
+    return table
+
+
+@app.get("/api/menu", response_model=list[MenuItemOut], tags=["Cardápio"])
+def list_menu(category: str | None = None, db: Session = Depends(get_db)):
+    query = db.query(MenuItem).filter_by(active=True)
+    if category:
+        query = query.filter(MenuItem.category == category)
+    return query.order_by(MenuItem.category, MenuItem.name).all()
+
+
+@app.post("/api/menu", response_model=MenuItemOut, status_code=201, tags=["Cardápio"])
+def create_menu_item(payload: MenuItemCreate, db: Session = Depends(get_db)):
+    item = MenuItem(**payload.model_dump())
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+    return item
+
+
+@app.get("/api/reservations", response_model=list[ReservationOut], tags=["Reservas"])
+def list_reservations(db: Session = Depends(get_db)):
+    return (
+        db.query(Reservation)
+        .filter(Reservation.status == "confirmada")
+        .order_by(Reservation.reserved_at)
+        .all()
+    )
+
+
+@app.post(
+    "/api/reservations", response_model=ReservationOut, status_code=201, tags=["Reservas"]
+)
+def create_reservation(payload: ReservationCreate, db: Session = Depends(get_db)):
+    table = get_table_or_404(db, payload.table_id)
+    if table.status != "livre":
+        raise HTTPException(status_code=409, detail="A mesa selecionada não está livre")
+    reservation = Reservation(**payload.model_dump())
+    table.status = "reservada"
+    db.add(reservation)
+    db.commit()
+    db.refresh(reservation)
+    return reservation
+
+
+@app.post("/api/reservations/{reservation_id}/check-in", response_model=OrderOut, tags=["Reservas"])
+def reservation_check_in(reservation_id: int, db: Session = Depends(get_db)):
+    reservation = db.get(Reservation, reservation_id)
+    if not reservation or reservation.status != "confirmada":
+        raise HTTPException(status_code=404, detail="Reserva ativa não encontrada")
+    table = get_table_or_404(db, reservation.table_id)
+    reservation.status = "atendida"
+    table.status = "ocupada"
+    order = open_order_for_table(db, table.id)
+    if not order:
+        order = Order(table_id=table.id)
+        db.add(order)
+    db.commit()
+    db.refresh(order)
+    return get_order_or_404(db, order.id)
+
+
+@app.post("/api/reservations/{reservation_id}/cancel", response_model=ReservationOut, tags=["Reservas"])
+def cancel_reservation(reservation_id: int, db: Session = Depends(get_db)):
+    reservation = db.get(Reservation, reservation_id)
+    if not reservation or reservation.status != "confirmada":
+        raise HTTPException(status_code=404, detail="Reserva ativa não encontrada")
+    reservation.status = "cancelada"
+    table = get_table_or_404(db, reservation.table_id)
+    if not open_order_for_table(db, table.id):
+        table.status = "livre"
+    db.commit()
+    db.refresh(reservation)
+    return reservation
+
+
+@app.get("/api/orders", response_model=list[OrderOut], tags=["Comandas"])
+def list_orders(status: str | None = None, db: Session = Depends(get_db)):
+    query = db.query(Order).options(joinedload(Order.items))
+    if status:
+        query = query.filter(Order.status == status)
+    return query.order_by(Order.opened_at.desc()).all()
+
+
+@app.post("/api/orders", response_model=OrderOut, status_code=201, tags=["Comandas"])
+def create_or_get_order(payload: OrderCreate, db: Session = Depends(get_db)):
+    table = get_table_or_404(db, payload.table_id)
+    order = open_order_for_table(db, table.id)
+    if order:
+        return get_order_or_404(db, order.id)
+    order = Order(table_id=table.id, waiter=payload.waiter)
+    table.status = "ocupada"
+    db.add(order)
+    db.commit()
+    db.refresh(order)
+    return get_order_or_404(db, order.id)
+
+
+@app.get("/api/orders/{order_id}", response_model=OrderOut, tags=["Comandas"])
+def get_order(order_id: int, db: Session = Depends(get_db)):
+    return get_order_or_404(db, order_id)
+
+
+@app.post("/api/orders/{order_id}/items", response_model=OrderOut, status_code=201, tags=["Comandas"])
+def add_order_item(order_id: int, payload: OrderItemCreate, db: Session = Depends(get_db)):
+    order = get_order_or_404(db, order_id)
+    if order.status == "fechada":
+        raise HTTPException(status_code=409, detail="A comanda já está fechada")
+    menu_item = db.get(MenuItem, payload.menu_item_id)
+    if not menu_item or not menu_item.active:
+        raise HTTPException(status_code=404, detail="Item do cardápio não encontrado")
+    existing = next(
+        (
+            item
+            for item in order.items
+            if item.menu_item_id == payload.menu_item_id
+            and item.note == payload.note
+            and item.kitchen_status == "pendente"
+        ),
+        None,
+    )
+    if existing:
+        existing.quantity += payload.quantity
+    else:
+        db.add(
+            OrderItem(
+                order_id=order.id,
+                menu_item_id=menu_item.id,
+                quantity=payload.quantity,
+                note=payload.note,
+                unit_price=menu_item.price,
+            )
+        )
+    order.status = "aberta"
+    order.table.status = "ocupada"
+    db.commit()
+    return get_order_or_404(db, order.id)
+
+
+@app.patch("/api/orders/{order_id}/items/{item_id}", response_model=OrderOut, tags=["Comandas"])
+def update_order_item_quantity(
+    order_id: int,
+    item_id: int,
+    payload: OrderItemQuantityUpdate,
+    db: Session = Depends(get_db),
+):
+    order = get_order_or_404(db, order_id)
+    item = next((entry for entry in order.items if entry.id == item_id), None)
+    if not item:
+        raise HTTPException(status_code=404, detail="Item da comanda não encontrado")
+    if payload.quantity == 0:
+        db.delete(item)
+    else:
+        item.quantity = payload.quantity
+    db.commit()
+    return get_order_or_404(db, order.id)
+
+
+@app.delete("/api/orders/{order_id}/items/{item_id}", status_code=204, tags=["Comandas"])
+def delete_order_item(order_id: int, item_id: int, db: Session = Depends(get_db)):
+    order = get_order_or_404(db, order_id)
+    item = next((entry for entry in order.items if entry.id == item_id), None)
+    if not item:
+        raise HTTPException(status_code=404, detail="Item da comanda não encontrado")
+    db.delete(item)
+    db.commit()
+    return Response(status_code=204)
+
+
+@app.post("/api/orders/{order_id}/send-to-kitchen", response_model=OrderOut, tags=["Cozinha"])
+def send_order_to_kitchen(order_id: int, db: Session = Depends(get_db)):
+    order = get_order_or_404(db, order_id)
+    pending = [item for item in order.items if item.kitchen_status == "pendente"]
+    if not pending:
+        raise HTTPException(status_code=409, detail="Não há itens pendentes para enviar")
+    now = datetime.now(timezone.utc)
+    for item in pending:
+        item.kitchen_status = "novo"
+        item.sent_at = now
+    db.commit()
+    return get_order_or_404(db, order.id)
+
+
+@app.get("/api/kitchen/tickets", tags=["Cozinha"])
+def kitchen_tickets(db: Session = Depends(get_db)):
+    items = (
+        db.query(OrderItem)
+        .options(joinedload(OrderItem.menu_item), joinedload(OrderItem.order))
+        .filter(OrderItem.kitchen_status.in_(["novo", "preparando", "pronto"]))
+        .order_by(OrderItem.sent_at)
+        .all()
+    )
+    tickets: dict[int, dict] = {}
+    for item in items:
+        ticket = tickets.setdefault(
+            item.order_id,
+            {
+                "order_id": item.order_id,
+                "table_id": item.order.table_id,
+                "status": item.kitchen_status,
+                "sent_at": item.sent_at,
+                "items": [],
+            },
+        )
+        ticket["items"].append(
+            {
+                "id": item.id,
+                "name": item.menu_item.name,
+                "quantity": item.quantity,
+                "note": item.note,
+                "status": item.kitchen_status,
+            }
+        )
+    return list(tickets.values())
+
+
+@app.patch("/api/kitchen/items/{item_id}/status", tags=["Cozinha"])
+def update_kitchen_item_status(
+    item_id: int, payload: KitchenStatusUpdate, db: Session = Depends(get_db)
+):
+    item = db.get(OrderItem, item_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Item do pedido não encontrado")
+    item.kitchen_status = payload.status
+    db.commit()
+    return {"id": item.id, "status": item.kitchen_status}
+
+
+@app.post("/api/orders/{order_id}/request-bill", response_model=OrderOut, tags=["Comandas"])
+def request_bill(order_id: int, db: Session = Depends(get_db)):
+    order = get_order_or_404(db, order_id)
+    if order.status == "fechada":
+        raise HTTPException(status_code=409, detail="A comanda já está fechada")
+    order.status = "conta"
+    order.table.status = "conta"
+    db.commit()
+    return get_order_or_404(db, order.id)
+
+
+@app.post("/api/orders/{order_id}/close", response_model=OrderOut, tags=["Comandas"])
+def close_order(order_id: int, payload: CloseOrder, db: Session = Depends(get_db)):
+    order = get_order_or_404(db, order_id)
+    if order.status == "fechada":
+        raise HTTPException(status_code=409, detail="A comanda já está fechada")
+    if not order.items:
+        raise HTTPException(status_code=409, detail="Não é possível fechar uma comanda vazia")
+    subtotal = sum((item.unit_price * item.quantity for item in order.items), Decimal("0"))
+    service_fee = (subtotal * payload.service_fee_rate).quantize(Decimal("0.01"))
+    order.subtotal = subtotal
+    order.service_fee = service_fee
+    order.total = subtotal + service_fee
+    order.payment_method = payload.payment_method
+    order.status = "fechada"
+    order.closed_at = datetime.now(timezone.utc)
+    order.table.status = "livre"
+    db.commit()
+    return get_order_or_404(db, order.id)

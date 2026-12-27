@@ -1,0 +1,83 @@
+from datetime import datetime, timezone
+
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, Numeric, String, Text
+from sqlalchemy.orm import relationship
+
+from .database import Base
+
+
+def utcnow():
+    return datetime.now(timezone.utc)
+
+
+class RestaurantTable(Base):
+    __tablename__ = "restaurant_tables"
+
+    id = Column(Integer, primary_key=True, index=True)
+    number = Column(Integer, unique=True, nullable=False, index=True)
+    seats = Column(Integer, nullable=False, default=4)
+    status = Column(String(30), nullable=False, default="livre")
+
+    reservations = relationship("Reservation", back_populates="table")
+    orders = relationship("Order", back_populates="table")
+
+
+class MenuItem(Base):
+    __tablename__ = "menu_items"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(160), nullable=False)
+    description = Column(Text, nullable=False, default="")
+    price = Column(Numeric(10, 2), nullable=False)
+    category = Column(String(80), nullable=False, index=True)
+    active = Column(Boolean, nullable=False, default=True)
+
+
+class Reservation(Base):
+    __tablename__ = "reservations"
+
+    id = Column(Integer, primary_key=True, index=True)
+    customer_name = Column(String(160), nullable=False)
+    table_id = Column(Integer, ForeignKey("restaurant_tables.id"), nullable=False)
+    people = Column(Integer, nullable=False, default=2)
+    reserved_at = Column(DateTime(timezone=True), nullable=False)
+    notes = Column(Text, nullable=False, default="")
+    status = Column(String(30), nullable=False, default="confirmada")
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+    table = relationship("RestaurantTable", back_populates="reservations")
+
+
+class Order(Base):
+    __tablename__ = "orders"
+
+    id = Column(Integer, primary_key=True, index=True)
+    table_id = Column(Integer, ForeignKey("restaurant_tables.id"), nullable=False)
+    waiter = Column(String(120), nullable=False, default="Equipe do salão")
+    status = Column(String(30), nullable=False, default="aberta", index=True)
+    opened_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+    closed_at = Column(DateTime(timezone=True), nullable=True)
+    payment_method = Column(String(40), nullable=True)
+    subtotal = Column(Numeric(10, 2), nullable=True)
+    service_fee = Column(Numeric(10, 2), nullable=True)
+    total = Column(Numeric(10, 2), nullable=True)
+
+    table = relationship("RestaurantTable", back_populates="orders")
+    items = relationship("OrderItem", back_populates="order", cascade="all, delete-orphan")
+
+
+class OrderItem(Base):
+    __tablename__ = "order_items"
+
+    id = Column(Integer, primary_key=True, index=True)
+    order_id = Column(Integer, ForeignKey("orders.id"), nullable=False)
+    menu_item_id = Column(Integer, ForeignKey("menu_items.id"), nullable=False)
+    quantity = Column(Integer, nullable=False, default=1)
+    note = Column(Text, nullable=False, default="")
+    unit_price = Column(Numeric(10, 2), nullable=False)
+    kitchen_status = Column(String(30), nullable=False, default="pendente", index=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+    sent_at = Column(DateTime(timezone=True), nullable=True)
+
+    order = relationship("Order", back_populates="items")
+    menu_item = relationship("MenuItem")
