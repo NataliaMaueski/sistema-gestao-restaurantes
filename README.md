@@ -67,4 +67,4 @@ Copie `.env.example` para `.env` e ajuste os valores locais. Nunca envie senhas,
 
 ## Status
 
-Protótipo clicável do Módulo 1 — Operação disponível em `frontend/index.html` e API funcional em Python/FastAPI com banco de dados, dados de demonstração e testes automatizados. A próxima etapa é ligar a interface visual à API para sincronizar salão, cozinha e caixa em tempo real.
+Módulo 1 — Operação com interface visual ligada à API Python/FastAPI e ao banco de dados: mesas, cardápio, reservas, comandas, cozinha e fechamento de conta sincronizados, com dados de demonstração e testes automatizados. Ao abrir `frontend/index.html` sem o servidor, a tela entra em modo demonstração temporário.

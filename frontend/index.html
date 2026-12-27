@@ -107,7 +107,7 @@
       </div>
     </div>
     <div class="header-actions">
-      <span class="demo">Protótipo clicável</span>
+      <span class="demo" id="connectionStatus">Conectando...</span>
       <span class="pill">👤 Equipe do salão</span>
       <button class="btn secondary" id="resetDemo">Reiniciar demonstração</button>
     </div>
@@ -192,7 +192,7 @@
     </section>
   </main>
 
-  <footer>Dados fictícios para demonstração. Na versão real, salão, cozinha e caixa trabalham sincronizados.</footer>
+  <footer id="dataMode">Conectando à API...</footer>
 </div>
 
 <dialog id="closeDialog">
@@ -216,8 +216,10 @@
 <section class="receipt" id="receipt"></section>
 
 <script>
-const money = value => value.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
-const menuItems = [
+const money = value => Number(value || 0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+const $ = selector => document.querySelector(selector);
+
+const demoMenuItems = [
   {id:1,name:'Burrata com tomates confit',desc:'Burrata cremosa, pesto de manjericão e torrada artesanal',price:54,cat:'Entradas'},
   {id:2,name:'Carpaccio de filé',desc:'Lâminas de filé, alcaparras, parmesão e rúcula',price:62,cat:'Entradas'},
   {id:3,name:'Risoto de cogumelos',desc:'Arroz arbóreo, cogumelos frescos, parmesão e azeite trufado',price:86,cat:'Pratos principais'},
@@ -232,51 +234,127 @@ const menuItems = [
   {id:12,name:'Café espresso',desc:'Blend especial da casa',price:12,cat:'Bebidas'}
 ];
 
+let menuItems = [...demoMenuItems];
+let apiMode = false;
+
 function seedState(){
+  const tables = Array.from({length:12},(_,i)=>({
+    id:i+1, number:i+1, seats:[2,2,4,4,4,6,2,4,6,8,4,2][i],
+    status:'livre', customer:'', waiter:'', openedAt:'', orderId:null, items:[]
+  }));
+  tables[3] = {...tables[3],status:'ocupada',waiter:'Ana',openedAt:'19:12',items:[
+    {id:1,menuId:3,qty:1,note:'Sem parmesão',sent:true,unitPrice:86},
+    {id:2,menuId:9,qty:2,note:'',sent:true,unitPrice:18}
+  ]};
+  tables[5] = {...tables[5],status:'conta',waiter:'Bruno',openedAt:'18:40',items:[
+    {id:3,menuId:5,qty:2,note:'Ao ponto',sent:true,unitPrice:112},
+    {id:4,menuId:7,qty:1,note:'',sent:true,unitPrice:38}
+  ]};
+  tables[6].status='reservada';
+  tables[9].status='reservada';
   return {
-    selectedTable: 4,
-    category: 'Todos',
-    sales: 1284.50,
-    tables: Array.from({length:12},(_,i)=>({
-      id:i+1,
-      seats:[2,2,4,4,4,6,2,4,6,8,4,2][i],
-      status:'livre', customer:'', waiter:'', openedAt:'', items:[]
-    })),
+    selectedTable:4, category:'Todos', sales:1284.50, kitchenCount:1, tables,
     reservations:[
-      {id:1,name:'Mariana Costa',table:7,people:2,time:'19:30',notes:'Mesa perto da janela',status:'confirmada'},
-      {id:2,name:'Família Almeida',table:10,people:7,time:'20:00',notes:'Aniversário',status:'confirmada'}
+      {id:1,name:'Mariana Costa',tableId:7,table:7,people:2,time:'19:30',notes:'Mesa perto da janela',status:'confirmada'},
+      {id:2,name:'Família Almeida',tableId:10,table:10,people:7,time:'20:00',notes:'Aniversário',status:'confirmada'}
     ],
-    tickets:[]
+    tickets:[{id:101,table:4,status:'preparing',createdAt:'19:16',items:[{id:1,name:'Risoto de cogumelos',qty:1,note:'Sem parmesão'}]}]
   };
 }
 
 let state = seedState();
-state.tables[3] = {...state.tables[3],status:'ocupada',customer:'Cliente da mesa 4',waiter:'Ana',openedAt:'19:12',items:[
-  {menuId:3,qty:1,note:'Sem parmesão',sent:true},
-  {menuId:9,qty:2,note:'',sent:true}
-]};
-state.tables[5] = {...state.tables[5],status:'conta',customer:'Cliente da mesa 6',waiter:'Bruno',openedAt:'18:40',items:[
-  {menuId:5,qty:2,note:'Ao ponto',sent:true},{menuId:7,qty:1,note:'',sent:true}
-]};
-state.tables[6].status='reservada';
-state.tables[9].status='reservada';
-state.tickets = [{id:101,table:4,status:'preparing',createdAt:'19:16',items:[{name:'Risoto de cogumelos',qty:1,note:'Sem parmesão'}]}];
-
-const $ = selector => document.querySelector(selector);
-const selected = () => state.tables.find(t=>t.id===state.selectedTable);
-const itemById = id => menuItems.find(i=>i.id===id);
-const tableTotal = table => table.items.reduce((sum,item)=>sum + itemById(item.menuId).price * item.qty,0);
+const selected = () => state.tables.find(t=>t.id===state.selectedTable) || state.tables[0];
+const itemById = id => menuItems.find(i=>i.id===id) || {name:'Item',price:0};
+const tableTotal = table => table.items.reduce((sum,item)=>sum + Number(item.unitPrice ?? itemById(item.menuId).price) * item.qty,0);
 const statusLabel = {livre:'Livre',ocupada:'Ocupada',reservada:'Reservada',conta:'Conta pedida'};
+const kitchenFromApi = {novo:'new',preparando:'preparing',pronto:'ready'};
+const kitchenToApi = {new:'novo',preparing:'preparando',ready:'pronto',done:'entregue'};
 
 function toast(message){
   const el=$('#toast'); el.textContent=message; el.classList.add('show');
   clearTimeout(window.toastTimer); window.toastTimer=setTimeout(()=>el.classList.remove('show'),3200);
 }
 
+async function api(path, options={}){
+  const response = await fetch(path,{
+    headers:{'Content-Type':'application/json',...(options.headers||{})},
+    ...options
+  });
+  if(!response.ok){
+    let detail = 'Não foi possível concluir a ação.';
+    try { detail = (await response.json()).detail || detail; } catch(e) {}
+    throw new Error(detail);
+  }
+  return response.status === 204 ? null : response.json();
+}
+
+function formatTime(value){
+  if(!value) return '';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
+}
+
+async function loadData(showMessage=false){
+  const [dashboard,tables,menu,reservations,orders,tickets] = await Promise.all([
+    api('/api/dashboard'), api('/api/tables'), api('/api/menu'),
+    api('/api/reservations'), api('/api/orders'), api('/api/kitchen/tickets')
+  ]);
+  const selectedTable = state.selectedTable;
+  const category = state.category;
+  menuItems = menu.map(item=>({id:item.id,name:item.name,desc:item.description,price:Number(item.price),cat:item.category}));
+  const openOrders = orders.filter(order=>['aberta','conta'].includes(order.status));
+  const orderByTable = new Map(openOrders.map(order=>[order.table_id,order]));
+  const mappedTables = tables.map(table=>{
+    const order = orderByTable.get(table.id);
+    return {
+      id:table.id, number:table.number, seats:table.seats, status:table.status,
+      waiter:order?.waiter || '', openedAt:order ? formatTime(order.opened_at) : '',
+      orderId:order?.id || null,
+      items:(order?.items || []).map(item=>({
+        id:item.id, menuId:item.menu_item_id, qty:item.quantity, note:item.note,
+        sent:item.kitchen_status !== 'pendente', kitchenStatus:item.kitchen_status,
+        unitPrice:Number(item.unit_price)
+      }))
+    };
+  });
+  const tableNumber = id => mappedTables.find(t=>t.id===id)?.number || id;
+  state = {
+    selectedTable:mappedTables.some(t=>t.id===selectedTable) ? selectedTable : mappedTables[0]?.id,
+    category, sales:Number(dashboard.vendas_fechadas_hoje || 0),
+    kitchenCount:Number(dashboard.pedidos_cozinha || 0), tables:mappedTables,
+    reservations:reservations.map(res=>({
+      id:res.id,name:res.customer_name,tableId:res.table_id,table:tableNumber(res.table_id),
+      people:res.people,time:formatTime(res.reserved_at),notes:res.notes,status:res.status
+    })),
+    tickets:tickets.map(ticket=>({
+      id:ticket.order_id, table:tableNumber(ticket.table_id),
+      status:kitchenFromApi[ticket.status] || 'new', createdAt:formatTime(ticket.sent_at),
+      items:ticket.items.map(item=>({id:item.id,name:item.name,qty:item.quantity,note:item.note}))
+    }))
+  };
+  apiMode = true;
+  $('#connectionStatus').textContent = 'Conectado à API';
+  $('#resetDemo').textContent = 'Atualizar dados';
+  $('#dataMode').textContent = 'Dados salvos no banco: salão, cozinha e caixa trabalham sincronizados.';
+  render();
+  if(showMessage) toast('Dados atualizados.');
+}
+
+async function runAction(action, successMessage){
+  try {
+    await action();
+    if(apiMode) await loadData();
+    else render();
+    if(successMessage) toast(successMessage);
+  } catch(error) {
+    toast(error.message || 'Não foi possível concluir a ação.');
+  }
+}
+
 function renderStats(){
   $('#statFree').textContent=state.tables.filter(t=>t.status==='livre').length;
   $('#statBusy').textContent=state.tables.filter(t=>['ocupada','conta'].includes(t.status)).length;
-  $('#statKitchen').textContent=state.tickets.filter(t=>t.status!=='ready').length;
+  $('#statKitchen').textContent=apiMode ? state.kitchenCount : state.tickets.filter(t=>t.status!=='ready').length;
   $('#statSales').textContent=money(state.sales);
 }
 
@@ -284,37 +362,37 @@ function renderTables(){
   $('#tables').innerHTML=state.tables.map(table=>`
     <button class="table ${table.id===state.selectedTable?'selected':''}" onclick="selectTable(${table.id})">
       <span class="status ${table.status}">${statusLabel[table.status]}</span>
-      <div class="num">Mesa ${table.id}</div>
+      <div class="num">Mesa ${table.number}</div>
       <div class="meta">${table.seats} lugares${table.waiter?`<br>Atendimento: ${table.waiter}`:''}${table.items.length?`<br><strong>${money(tableTotal(table))}</strong> na comanda`:''}</div>
     </button>`).join('');
 }
 
-function categories(){
-  return ['Todos',...new Set(menuItems.map(i=>i.cat))];
-}
+function categories(){ return ['Todos',...new Set(menuItems.map(i=>i.cat))]; }
 
 function menuCard(item){
   return `<button class="dish" onclick="addItem(${item.id})">
     <strong>${item.name}</strong><span>${item.desc}</span><b>${money(item.price)}</b>
-    <div class="muted small" style="margin-top:6px">Toque para lançar na mesa ${state.selectedTable}</div>
+    <div class="muted small" style="margin-top:6px">Toque para lançar na mesa ${selected().number}</div>
   </button>`;
 }
 
 function renderDetail(){
-  const table=selected();
+  const table=selected(); if(!table) return;
+  const noteValue = $('#itemNote')?.value || '';
   const items=table.items.length ? table.items.map((item,index)=>{
     const dish=itemById(item.menuId);
+    const price=Number(item.unitPrice ?? dish.price);
     return `<div class="item">
-      <div><strong>${dish.name}</strong><small>${money(dish.price)} cada ${item.sent?'· enviado para a cozinha':'· aguardando envio'}${item.note?`<br>Obs.: ${item.note}`:''}</small>
+      <div><strong>${dish.name}</strong><small>${money(price)} cada ${item.sent?'· enviado para a cozinha':'· aguardando envio'}${item.note?`<br>Obs.: ${item.note}`:''}</small>
       <div class="qty"><button onclick="changeQty(${index},-1)" aria-label="Diminuir">−</button><strong>${item.qty}</strong><button onclick="changeQty(${index},1)" aria-label="Aumentar">+</button></div></div>
-      <strong>${money(dish.price*item.qty)}</strong>
+      <strong>${money(price*item.qty)}</strong>
     </div>`;
   }).join('') : '<div class="empty">Nenhum item lançado ainda.<br>Escolha um prato abaixo para começar a comanda.</div>';
 
   $('#detail').innerHTML=`
     <div class="detail-head">
       <div><span class="status ${table.status}">${statusLabel[table.status]}</span>
-      <h2 style="margin-top:10px">Mesa ${table.id}</h2>
+      <h2 style="margin-top:10px">Mesa ${table.number}</h2>
       <div class="muted">${table.seats} lugares${table.openedAt?` · aberta às ${table.openedAt}`:''}${table.waiter?` · ${table.waiter}`:''}</div></div>
       <div style="text-align:right"><div class="muted small">Total da comanda</div><div class="total">${money(tableTotal(table))}</div></div>
     </div>
@@ -329,6 +407,7 @@ function renderDetail(){
       <button class="btn ghost" onclick="requestBill()" ${table.items.length?'':'disabled'}>Pedir a conta</button>
       <button class="btn" onclick="openClose()" ${table.items.length?'':'disabled'}>Fechar e liberar mesa</button>
     </div>`;
+  if(noteValue) $('#itemNote').value = noteValue;
 }
 
 function renderReservations(){
@@ -344,7 +423,9 @@ function renderReservations(){
     </article>`).join('') : '<div class="empty">Nenhuma reserva cadastrada.</div>';
 
   const free=state.tables.filter(t=>t.status==='livre');
-  $('#resTable').innerHTML=free.length ? free.map(t=>`<option value="${t.id}">Mesa ${t.id} · ${t.seats} lugares</option>`).join('') : '<option value="">Nenhuma mesa livre</option>';
+  const current=$('#resTable').value;
+  $('#resTable').innerHTML=free.length ? free.map(t=>`<option value="${t.id}">Mesa ${t.number} · ${t.seats} lugares</option>`).join('') : '<option value="">Nenhuma mesa livre</option>';
+  if(free.some(t=>String(t.id)===current)) $('#resTable').value=current;
 }
 
 function ticketCard(ticket){
@@ -371,7 +452,6 @@ function renderFullMenu(){
 }
 
 function render(){ renderStats(); renderTables(); renderDetail(); renderReservations(); renderKitchen(); renderFullMenu(); }
-
 function selectTable(id){ state.selectedTable=id; render(); }
 function setCategory(cat){ state.category=cat; render(); }
 
@@ -383,71 +463,115 @@ function ensureOpen(table){
   if(table.status==='conta') table.status='ocupada';
 }
 
-function addItem(menuId){
-  const table=selected(); ensureOpen(table);
+async function addItem(menuId){
+  const table=selected();
   const note=($('#itemNote')?.value||'').trim();
-  const existing=table.items.find(i=>i.menuId===menuId && !i.sent && i.note===note);
-  if(existing) existing.qty++; else table.items.push({menuId,qty:1,note,sent:false});
-  render(); toast(`${itemById(menuId).name} lançado na mesa ${table.id}.`);
+  await runAction(async()=>{
+    if(apiMode){
+      let orderId=table.orderId;
+      if(!orderId){
+        const order=await api('/api/orders',{method:'POST',body:JSON.stringify({table_id:table.id,waiter:'Equipe do salão'})});
+        orderId=order.id;
+      }
+      await api(`/api/orders/${orderId}/items`,{method:'POST',body:JSON.stringify({menu_item_id:menuId,quantity:1,note})});
+    } else {
+      ensureOpen(table);
+      const existing=table.items.find(i=>i.menuId===menuId && !i.sent && i.note===note);
+      if(existing) existing.qty++;
+      else table.items.push({id:Date.now(),menuId,qty:1,note,sent:false,unitPrice:itemById(menuId).price});
+    }
+  },`${itemById(menuId).name} lançado na mesa ${table.number}.`);
 }
 
-function changeQty(index,delta){
+async function changeQty(index,delta){
   const table=selected(); const item=table.items[index]; if(!item) return;
-  item.qty+=delta; if(item.qty<=0) table.items.splice(index,1);
-  if(!table.items.length && table.status!=='reservada') table.status='livre';
-  render();
-}
-
-function sendToKitchen(){
-  const table=selected(); const pending=table.items.filter(i=>!i.sent);
-  if(!pending.length) return;
-  state.tickets.unshift({
-    id:Date.now(),table:table.id,status:'new',
-    createdAt:new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}),
-    items:pending.map(i=>({name:itemById(i.menuId).name,qty:i.qty,note:i.note}))
+  await runAction(async()=>{
+    if(apiMode){
+      await api(`/api/orders/${table.orderId}/items/${item.id}`,{
+        method:'PATCH',body:JSON.stringify({quantity:Math.max(0,item.qty+delta)})
+      });
+    } else {
+      item.qty+=delta; if(item.qty<=0) table.items.splice(index,1);
+      if(!table.items.length && table.status!=='reservada') table.status='livre';
+    }
   });
-  pending.forEach(i=>i.sent=true); render();
-  toast(`Pedido da mesa ${table.id} enviado para a cozinha.`);
 }
 
-function advanceTicket(id,status){
-  if(status==='done'){ state.tickets=state.tickets.filter(t=>t.id!==id); toast('Pedido entregue ao salão.'); }
-  else { const ticket=state.tickets.find(t=>t.id===id); if(ticket) ticket.status=status; toast('Status do pedido atualizado.'); }
-  render();
+async function sendToKitchen(){
+  const table=selected();
+  await runAction(async()=>{
+    if(apiMode) await api(`/api/orders/${table.orderId}/send-to-kitchen`,{method:'POST'});
+    else {
+      const pending=table.items.filter(i=>!i.sent);
+      state.tickets.unshift({id:Date.now(),table:table.number,status:'new',
+        createdAt:new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}),
+        items:pending.map(i=>({id:i.id,name:itemById(i.menuId).name,qty:i.qty,note:i.note}))});
+      pending.forEach(i=>i.sent=true);
+    }
+  },`Pedido da mesa ${table.number} enviado para a cozinha.`);
 }
 
-function requestBill(){ const table=selected(); table.status='conta'; render(); toast(`Conta solicitada para a mesa ${table.id}.`); }
+async function advanceTicket(id,status){
+  await runAction(async()=>{
+    if(apiMode){
+      const ticket=state.tickets.find(t=>t.id===id);
+      await Promise.all(ticket.items.map(item=>api(`/api/kitchen/items/${item.id}/status`,{
+        method:'PATCH',body:JSON.stringify({status:kitchenToApi[status]})
+      })));
+    } else if(status==='done') state.tickets=state.tickets.filter(t=>t.id!==id);
+    else { const ticket=state.tickets.find(t=>t.id===id); if(ticket) ticket.status=status; }
+  },status==='done' ? 'Pedido entregue ao salão.' : 'Status do pedido atualizado.');
+}
+
+async function requestBill(){
+  const table=selected();
+  await runAction(async()=>{
+    if(apiMode) await api(`/api/orders/${table.orderId}/request-bill`,{method:'POST'});
+    else table.status='conta';
+  },`Conta solicitada para a mesa ${table.number}.`);
+}
 
 function printReceipt(){
   const table=selected();
-  $('#receipt').innerHTML=`<h2>Sabor & Gestão</h2><p style="text-align:center">Comanda da mesa ${table.id}</p>`+
-    table.items.map(i=>`<div class="row"><span>${i.qty}× ${itemById(i.menuId).name}</span><strong>${money(itemById(i.menuId).price*i.qty)}</strong></div>`).join('')+
+  $('#receipt').innerHTML=`<h2>Sabor & Gestão</h2><p style="text-align:center">Comanda da mesa ${table.number}</p>`+
+    table.items.map(i=>`<div class="row"><span>${i.qty}× ${itemById(i.menuId).name}</span><strong>${money(Number(i.unitPrice ?? itemById(i.menuId).price)*i.qty)}</strong></div>`).join('')+
     `<div class="row"><span>Total</span><strong>${money(tableTotal(table))}</strong></div><p style="text-align:center">Obrigado pela visita!</p>`;
   window.print();
 }
 
 function openClose(){
   const table=selected();
-  $('#closeSummary').textContent=`Mesa ${table.id}: subtotal de ${money(tableTotal(table))}. Escolha o pagamento para liberar a mesa.`;
+  $('#closeSummary').textContent=`Mesa ${table.number}: subtotal de ${money(tableTotal(table))}. Escolha o pagamento para liberar a mesa.`;
   $('#closeDialog').showModal();
 }
 
-function checkIn(id){
+async function checkIn(id){
   const res=state.reservations.find(r=>r.id===id); if(!res) return;
-  const table=state.tables.find(t=>t.id===res.table);
-  table.status='ocupada'; table.customer=res.name; table.waiter='Equipe do salão';
-  table.openedAt=new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
-  state.reservations=state.reservations.filter(r=>r.id!==id);
-  state.selectedTable=table.id; switchView('salao'); render();
-  toast(`Reserva de ${res.name} confirmada na mesa ${table.id}.`);
+  await runAction(async()=>{
+    if(apiMode){
+      const order=await api(`/api/reservations/${id}/check-in`,{method:'POST'});
+      state.selectedTable=order.table_id;
+    } else {
+      const table=state.tables.find(t=>t.id===res.tableId);
+      table.status='ocupada'; table.waiter='Equipe do salão';
+      table.openedAt=new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
+      state.reservations=state.reservations.filter(r=>r.id!==id);
+      state.selectedTable=table.id;
+    }
+  },`Reserva de ${res.name} confirmada na mesa ${res.table}.`);
+  switchView('salao');
 }
 
-function cancelReservation(id){
-  const res=state.reservations.find(r=>r.id===id); if(!res) return;
-  const table=state.tables.find(t=>t.id===res.table);
-  if(table && !table.items.length) table.status='livre';
-  state.reservations=state.reservations.filter(r=>r.id!==id); render();
-  toast('Reserva cancelada e mesa liberada.');
+async function cancelReservation(id){
+  await runAction(async()=>{
+    if(apiMode) await api(`/api/reservations/${id}/cancel`,{method:'POST'});
+    else {
+      const res=state.reservations.find(r=>r.id===id);
+      const table=state.tables.find(t=>t.id===res.tableId);
+      if(table && !table.items.length) table.status='livre';
+      state.reservations=state.reservations.filter(r=>r.id!==id);
+    }
+  },'Reserva cancelada e mesa liberada.');
 }
 
 function switchView(view){
@@ -458,27 +582,63 @@ function switchView(view){
 
 document.querySelectorAll('.tab').forEach(tab=>tab.addEventListener('click',()=>switchView(tab.dataset.view)));
 $('#menuSearch').addEventListener('input',renderFullMenu);
-$('#resetDemo').addEventListener('click',()=>{ location.reload(); });
-$('#cancelClose').addEventListener('click',()=>$('#closeDialog').close());
-$('#confirmClose').addEventListener('click',()=>{
-  const table=selected(); const fee=Number($('#serviceFee').value);
-  const total=tableTotal(table)*(1+fee); const method=$('#paymentMethod').value;
-  state.sales+=total;
-  table.items=[]; table.status='livre'; table.customer=''; table.waiter=''; table.openedAt='';
-  $('#closeDialog').close(); render();
-  toast(`Conta da mesa ${table.id} fechada em ${money(total)} via ${method}. Mesa liberada.`);
+$('#resetDemo').addEventListener('click',async()=>{
+  if(apiMode) await runAction(async()=>{},'Dados atualizados.');
+  else location.reload();
 });
-$('#reservationForm').addEventListener('submit',event=>{
+$('#cancelClose').addEventListener('click',()=>$('#closeDialog').close());
+$('#confirmClose').addEventListener('click',async()=>{
+  const table=selected(); const fee=Number($('#serviceFee').value);
+  const method=$('#paymentMethod').value;
+  const estimatedTotal=tableTotal(table)*(1+fee);
+  await runAction(async()=>{
+    if(apiMode){
+      await api(`/api/orders/${table.orderId}/close`,{method:'POST',body:JSON.stringify({
+        payment_method:method,service_fee_rate:String(fee)
+      })});
+    } else {
+      state.sales+=estimatedTotal;
+      table.items=[]; table.status='livre'; table.waiter=''; table.openedAt=''; table.orderId=null;
+    }
+  },`Conta da mesa ${table.number} fechada em ${money(estimatedTotal)} via ${method}. Mesa liberada.`);
+  $('#closeDialog').close();
+});
+$('#reservationForm').addEventListener('submit',async event=>{
   event.preventDefault();
-  const tableId=Number($('#resTable').value); if(!tableId){ toast('Não há mesa livre para reservar.'); return; }
-  const reservation={id:Date.now(),name:$('#resName').value.trim(),table:tableId,people:Number($('#resPeople').value),time:$('#resTime').value,notes:$('#resNotes').value.trim(),status:'confirmada'};
-  state.reservations.push(reservation);
-  state.tables.find(t=>t.id===tableId).status='reservada';
+  const tableId=Number($('#resTable').value);
+  if(!tableId){ toast('Não há mesa livre para reservar.'); return; }
+  const name=$('#resName').value.trim();
+  const people=Number($('#resPeople').value);
+  const time=$('#resTime').value;
+  const notes=$('#resNotes').value.trim();
+  const table=state.tables.find(t=>t.id===tableId);
+  await runAction(async()=>{
+    if(apiMode){
+      const reservedAt=new Date();
+      const [hour,minute]=time.split(':').map(Number);
+      reservedAt.setHours(hour,minute,0,0);
+      await api('/api/reservations',{method:'POST',body:JSON.stringify({
+        customer_name:name,table_id:tableId,people,reserved_at:reservedAt.toISOString(),notes
+      })});
+    } else {
+      state.reservations.push({id:Date.now(),name,tableId,table:table.number,people,time,notes,status:'confirmada'});
+      table.status='reservada';
+    }
+  },`Reserva de ${name} salva para a mesa ${table.number}.`);
   event.target.reset(); $('#resPeople').value=2; $('#resTime').value='20:00';
-  render(); toast(`Reserva de ${reservation.name} salva para a mesa ${tableId}.`);
 });
 
 render();
+loadData().catch(()=>{
+  apiMode=false;
+  $('#connectionStatus').textContent='Modo demonstração';
+  $('#dataMode').textContent='Abra pelo servidor FastAPI para salvar os dados no banco e sincronizar salão, cozinha e caixa.';
+});
+setInterval(()=>{
+  const editing=['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName);
+  if(apiMode && !editing && !$('#closeDialog').open) loadData().catch(()=>{});
+},20000);
+
 </script>
 </body>
 </html>

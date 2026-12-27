@@ -1,8 +1,24 @@
-# Frontend — Protótipo do Módulo 1
+# Frontend — Módulo 1
 
-O arquivo `index.html` contém um protótipo clicável e autocontido do Módulo 1 — Operação. Basta abrir o arquivo no navegador para testar.
+O arquivo `index.html` contém a interface do Módulo 1 — Operação, ligada à API Python/FastAPI quando aberta pelo servidor.
 
-## Fluxos demonstráveis
+## Como usar com dados reais
+
+Na raiz do projeto:
+
+```bash
+cd backend
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+uvicorn app.main:app --reload
+```
+
+Depois abra `http://127.0.0.1:8000/`. O selo **Conectado à API** confirma que mesas, cardápio, reservas, comandas e cozinha estão sendo carregados do banco de dados.
+
+Se o arquivo `index.html` for aberto sozinho, sem o servidor, ele entra em **Modo demonstração** com dados temporários apenas para visualização.
+
+## Fluxos disponíveis
 
 - Mapa do salão com mesas livres, ocupadas, reservadas e com conta pedida
 - Abertura de comanda ao lançar o primeiro item
@@ -13,5 +29,4 @@ O arquivo `index.html` contém um protótipo clicável e autocontido do Módulo 
 - Impressão de comanda pelo navegador
 - Fechamento de conta com forma de pagamento e taxa de serviço opcional
 - Resumo de mesas, pedidos na cozinha e vendas fechadas
-
-Os dados são fictícios e ficam apenas na memória da página. Na versão real, esta interface será ligada à API Python/FastAPI e ao banco de dados, sincronizando salão, cozinha e caixa.
+- Atualização automática dos dados a cada 20 segundos quando conectado à API

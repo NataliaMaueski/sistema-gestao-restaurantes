@@ -16,6 +16,10 @@ def test_health_and_seed_data():
         assert len(tables) == 12
         assert len(menu) == 12
         assert client.get("/api/dashboard").json()["mesas_ocupadas"] == 2
+        home = client.get("/")
+        assert home.status_code == 200
+        assert "Conectado à API" in home.text
+        assert "/api/orders" in home.text
 
 
 def test_full_table_flow():
