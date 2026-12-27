@@ -108,3 +108,63 @@ def test_inventory_and_automatic_deduction():
         assert float(updated["current_stock"]) == stock_before_sale - 0.24
         movements = client.get("/api/stock/movements").json()
         assert any(m["movement_type"] == "venda" for m in movements)
+
+
+def test_finance_entries_and_cash_session():
+    with TestClient(app) as client:
+        dashboard = client.get("/api/finance/dashboard").json()
+        assert float(dashboard["a_pagar"]) > 0
+        assert float(dashboard["a_receber"]) > 0
+
+        entries = client.get("/api/finance/entries", params={"status": "pendente"}).json()
+        assert entries
+        expense = next(e for e in entries if e["entry_type"] == "despesa")
+        settled = client.post(
+            f"/api/finance/entries/{expense['id']}/settle",
+            json={"payment_method": "Pix"},
+        )
+        assert settled.status_code == 200
+        assert settled.json()["status"] == "pago"
+
+        created = client.post("/api/finance/entries", json={
+            "entry_type": "receita", "category": "Eventos",
+            "description": "Sinal de evento teste", "amount": "500.00",
+            "due_date": "2027-01-10T12:00:00Z",
+        })
+        assert created.status_code == 201
+        assert client.get("/api/finance/cash-flow", params={"days": 365}).status_code == 200
+
+        current = client.get("/api/finance/cash-session/current")
+        assert current.status_code == 200
+        if current.json() is None:
+            opened = client.post("/api/finance/cash-session/open", json={
+                "opened_by": "Ana", "opening_amount": "300.00"
+            })
+            assert opened.status_code == 201
+        closed = client.post("/api/finance/cash-session/close", json={
+            "closed_by": "Ana", "counted_amount": "300.00"
+        })
+        assert closed.status_code == 200
+        assert closed.json()["status"] == "fechada"
+        assert closed.json()["difference"] is not None
+
+
+def test_closed_order_creates_financial_entry():
+    with TestClient(app) as client:
+        sales_before = [
+            e for e in client.get("/api/finance/entries").json() if e["category"] == "Vendas"
+        ]
+        table = next(t for t in client.get("/api/tables").json() if t["number"] == 3)
+        item = client.get("/api/menu").json()[0]
+        order = client.post("/api/orders", json={"table_id": table["id"]}).json()
+        client.post(f"/api/orders/{order['id']}/items", json={"menu_item_id": item["id"]})
+        closed = client.post(
+            f"/api/orders/{order['id']}/close",
+            json={"payment_method": "Pix", "service_fee_rate": "0"},
+        )
+        assert closed.status_code == 200
+        sales_after = [
+            e for e in client.get("/api/finance/entries").json() if e["category"] == "Vendas"
+        ]
+        assert len(sales_after) == len(sales_before) + 1
+        assert sales_after[-1]["order_id"] == order["id"]

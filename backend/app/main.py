@@ -10,9 +10,14 @@ from sqlalchemy import func, inspect, text
 from sqlalchemy.orm import Session, joinedload
 
 from .database import Base, SessionLocal, engine, get_db
-from .models import Ingredient, MenuItem, Order, OrderItem, RecipeItem, Reservation, RestaurantTable, StockMovement
+from .models import CashSession, FinancialEntry, Ingredient, MenuItem, Order, OrderItem, RecipeItem, Reservation, RestaurantTable, StockMovement
 from .schemas import (
+    CashSessionClose,
+    CashSessionOpen,
+    CashSessionOut,
     CloseOrder,
+    FinancialEntryCreate,
+    FinancialEntryOut,
     IngredientCreate,
     IngredientOut,
     IngredientUpdate,
@@ -27,6 +32,7 @@ from .schemas import (
     RecipeReplace,
     ReservationCreate,
     ReservationOut,
+    SettleEntry,
     StockMovementCreate,
     StockMovementOut,
     TableCreate,
@@ -120,6 +126,15 @@ def apply_stock_delta(db: Session, item: OrderItem, quantity_delta: int, reason:
             reason=reason,
             order_item_id=item.id,
         ))
+
+
+def financial_entry_out(entry: FinancialEntry) -> FinancialEntryOut:
+    data = FinancialEntryOut.model_validate(entry)
+    due = entry.due_date
+    if due.tzinfo is None:
+        due = due.replace(tzinfo=timezone.utc)
+    data.overdue = entry.status == "pendente" and due < datetime.now(timezone.utc)
+    return data
 
 
 @app.get("/", include_in_schema=False)
@@ -443,6 +458,13 @@ def close_order(order_id: int, payload: CloseOrder, db: Session = Depends(get_db
     order.status = "fechada"
     order.closed_at = datetime.now(timezone.utc)
     order.table.status = "livre"
+    if not db.query(FinancialEntry).filter_by(order_id=order.id).first():
+        db.add(FinancialEntry(
+            entry_type="receita", category="Vendas",
+            description=f"Comanda {order.id} · Mesa {order.table.number}",
+            amount=order.total, due_date=order.closed_at, paid_at=order.closed_at,
+            status="pago", payment_method=payload.payment_method, order_id=order.id,
+        ))
     db.commit()
     return get_order_or_404(db, order.id)
 
@@ -571,3 +593,207 @@ def replace_recipe(
     db.add_all(recipe)
     db.commit()
     return db.query(RecipeItem).filter_by(menu_item_id=menu_item_id).all()
+
+
+@app.get("/api/finance/dashboard", tags=["Financeiro"])
+def finance_dashboard(db: Session = Depends(get_db)):
+    now = datetime.now(timezone.utc)
+    entries = db.query(FinancialEntry).filter(FinancialEntry.status != "cancelado").all()
+
+    def total(entry_type: str, status: str, period: str | None = None) -> Decimal:
+        value = Decimal("0")
+        for entry in entries:
+            if entry.entry_type != entry_type or entry.status != status:
+                continue
+            reference = entry.paid_at if status == "pago" else entry.due_date
+            if reference is None:
+                continue
+            if reference.tzinfo is None:
+                reference = reference.replace(tzinfo=timezone.utc)
+            if period == "today" and reference.date() != now.date():
+                continue
+            if period == "month" and (reference.year, reference.month) != (now.year, now.month):
+                continue
+            value += entry.amount
+        return value.quantize(Decimal("0.01"))
+
+    by_payment: dict[str, Decimal] = {}
+    for entry in entries:
+        if entry.entry_type == "receita" and entry.status == "pago" and entry.paid_at:
+            paid_at = entry.paid_at
+            if paid_at.tzinfo is None:
+                paid_at = paid_at.replace(tzinfo=timezone.utc)
+            if paid_at.date() == now.date():
+                method = entry.payment_method or "Não informado"
+                by_payment[method] = by_payment.get(method, Decimal("0")) + entry.amount
+
+    receitas_mes = total("receita", "pago", "month")
+    despesas_mes = total("despesa", "pago", "month")
+    return {
+        "receitas_hoje": total("receita", "pago", "today"),
+        "despesas_hoje": total("despesa", "pago", "today"),
+        "receitas_mes": receitas_mes,
+        "despesas_mes": despesas_mes,
+        "resultado_mes": receitas_mes - despesas_mes,
+        "a_receber": total("receita", "pendente"),
+        "a_pagar": total("despesa", "pendente"),
+        "vencidas": sum(
+            1 for entry in entries
+            if entry.status == "pendente"
+            and (entry.due_date.replace(tzinfo=timezone.utc) if entry.due_date.tzinfo is None else entry.due_date) < now
+        ),
+        "receitas_por_pagamento_hoje": {
+            method: value.quantize(Decimal("0.01")) for method, value in by_payment.items()
+        },
+    }
+
+
+@app.get("/api/finance/entries", response_model=list[FinancialEntryOut], tags=["Financeiro"])
+def list_financial_entries(
+    entry_type: str | None = None, status: str | None = None, db: Session = Depends(get_db)
+):
+    query = db.query(FinancialEntry)
+    if entry_type:
+        query = query.filter(FinancialEntry.entry_type == entry_type)
+    if status:
+        query = query.filter(FinancialEntry.status == status)
+    entries = query.order_by(FinancialEntry.due_date, FinancialEntry.id).all()
+    return [financial_entry_out(entry) for entry in entries]
+
+
+@app.post(
+    "/api/finance/entries", response_model=FinancialEntryOut, status_code=201, tags=["Financeiro"]
+)
+def create_financial_entry(payload: FinancialEntryCreate, db: Session = Depends(get_db)):
+    entry = FinancialEntry(**payload.model_dump())
+    if entry.status == "pago":
+        entry.paid_at = datetime.now(timezone.utc)
+    db.add(entry)
+    db.commit()
+    db.refresh(entry)
+    return financial_entry_out(entry)
+
+
+@app.post(
+    "/api/finance/entries/{entry_id}/settle",
+    response_model=FinancialEntryOut,
+    tags=["Financeiro"],
+)
+def settle_financial_entry(
+    entry_id: int, payload: SettleEntry, db: Session = Depends(get_db)
+):
+    entry = db.get(FinancialEntry, entry_id)
+    if not entry or entry.status != "pendente":
+        raise HTTPException(status_code=404, detail="Lançamento pendente não encontrado")
+    entry.status = "pago"
+    entry.paid_at = datetime.now(timezone.utc)
+    entry.payment_method = payload.payment_method
+    db.commit()
+    db.refresh(entry)
+    return financial_entry_out(entry)
+
+
+@app.post(
+    "/api/finance/entries/{entry_id}/cancel",
+    response_model=FinancialEntryOut,
+    tags=["Financeiro"],
+)
+def cancel_financial_entry(entry_id: int, db: Session = Depends(get_db)):
+    entry = db.get(FinancialEntry, entry_id)
+    if not entry or entry.status == "cancelado":
+        raise HTTPException(status_code=404, detail="Lançamento ativo não encontrado")
+    if entry.order_id:
+        raise HTTPException(status_code=409, detail="Venda de comanda não pode ser cancelada por aqui")
+    entry.status = "cancelado"
+    db.commit()
+    db.refresh(entry)
+    return financial_entry_out(entry)
+
+
+@app.get("/api/finance/cash-flow", tags=["Financeiro"])
+def cash_flow(days: int = 30, db: Session = Depends(get_db)):
+    now = datetime.now(timezone.utc)
+    entries = (
+        db.query(FinancialEntry)
+        .filter(FinancialEntry.status == "pendente")
+        .order_by(FinancialEntry.due_date)
+        .all()
+    )
+    grouped: dict[str, dict] = {}
+    for entry in entries:
+        due = entry.due_date
+        if due.tzinfo is None:
+            due = due.replace(tzinfo=timezone.utc)
+        if due.date() > (now.date().fromordinal(now.date().toordinal() + min(max(days, 1), 365))):
+            continue
+        day = grouped.setdefault(
+            due.date().isoformat(),
+            {"date": due.date().isoformat(), "receitas": Decimal("0"), "despesas": Decimal("0")},
+        )
+        day["receitas" if entry.entry_type == "receita" else "despesas"] += entry.amount
+    result = []
+    for day in grouped.values():
+        day["saldo"] = day["receitas"] - day["despesas"]
+        result.append(day)
+    return result
+
+
+@app.get("/api/finance/cash-session/current", response_model=CashSessionOut | None, tags=["Financeiro"])
+def current_cash_session(db: Session = Depends(get_db)):
+    return (
+        db.query(CashSession)
+        .filter_by(status="aberta")
+        .order_by(CashSession.opened_at.desc())
+        .first()
+    )
+
+
+@app.post(
+    "/api/finance/cash-session/open",
+    response_model=CashSessionOut,
+    status_code=201,
+    tags=["Financeiro"],
+)
+def open_cash_session(payload: CashSessionOpen, db: Session = Depends(get_db)):
+    if db.query(CashSession).filter_by(status="aberta").first():
+        raise HTTPException(status_code=409, detail="Já existe um caixa aberto")
+    session = CashSession(**payload.model_dump())
+    db.add(session)
+    db.commit()
+    db.refresh(session)
+    return session
+
+
+@app.post(
+    "/api/finance/cash-session/close", response_model=CashSessionOut, tags=["Financeiro"]
+)
+def close_cash_session(payload: CashSessionClose, db: Session = Depends(get_db)):
+    session = (
+        db.query(CashSession)
+        .filter_by(status="aberta")
+        .order_by(CashSession.opened_at.desc())
+        .first()
+    )
+    if not session:
+        raise HTTPException(status_code=404, detail="Nenhum caixa aberto")
+    cash_entries = (
+        db.query(FinancialEntry)
+        .filter(
+            FinancialEntry.status == "pago",
+            FinancialEntry.payment_method == "Dinheiro",
+            FinancialEntry.paid_at >= session.opened_at,
+        )
+        .all()
+    )
+    expected = session.opening_amount
+    for entry in cash_entries:
+        expected += entry.amount if entry.entry_type == "receita" else -entry.amount
+    session.closed_by = payload.closed_by
+    session.closed_at = datetime.now(timezone.utc)
+    session.expected_amount = expected.quantize(Decimal("0.01"))
+    session.counted_amount = payload.counted_amount
+    session.difference = (payload.counted_amount - expected).quantize(Decimal("0.01"))
+    session.status = "fechada"
+    db.commit()
+    db.refresh(session)
+    return session

@@ -154,3 +154,57 @@ class RecipeItemOut(BaseModel):
     menu_item_id: int
     ingredient_id: int
     quantity: Decimal
+
+
+class FinancialEntryCreate(BaseModel):
+    entry_type: Literal["receita", "despesa"]
+    category: str = Field(default="Outros", min_length=2, max_length=100)
+    description: str = Field(min_length=2, max_length=240)
+    amount: Decimal = Field(gt=0)
+    due_date: datetime
+    status: Literal["pendente", "pago"] = "pendente"
+    payment_method: str | None = None
+
+
+class FinancialEntryOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    entry_type: str
+    category: str
+    description: str
+    amount: Decimal
+    due_date: datetime
+    paid_at: datetime | None
+    status: str
+    payment_method: str | None
+    order_id: int | None
+    created_at: datetime
+    overdue: bool = False
+
+
+class SettleEntry(BaseModel):
+    payment_method: Literal["Pix", "Cartão de crédito", "Cartão de débito", "Dinheiro", "Boleto", "Transferência"]
+
+
+class CashSessionOpen(BaseModel):
+    opened_by: str = "Equipe do caixa"
+    opening_amount: Decimal = Field(default=Decimal("0"), ge=0)
+
+
+class CashSessionClose(BaseModel):
+    closed_by: str = "Equipe do caixa"
+    counted_amount: Decimal = Field(ge=0)
+
+
+class CashSessionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    opened_by: str
+    opened_at: datetime
+    opening_amount: Decimal
+    closed_by: str | None
+    closed_at: datetime | None
+    expected_amount: Decimal | None
+    counted_amount: Decimal | None
+    difference: Decimal | None
+    status: str

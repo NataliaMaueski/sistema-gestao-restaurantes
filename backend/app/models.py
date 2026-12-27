@@ -123,3 +123,34 @@ class StockMovement(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
 
     ingredient = relationship("Ingredient", back_populates="movements")
+
+
+class FinancialEntry(Base):
+    __tablename__ = "financial_entries"
+
+    id = Column(Integer, primary_key=True, index=True)
+    entry_type = Column(String(20), nullable=False, index=True)
+    category = Column(String(100), nullable=False, default="Outros")
+    description = Column(String(240), nullable=False)
+    amount = Column(Numeric(12, 2), nullable=False)
+    due_date = Column(DateTime(timezone=True), nullable=False)
+    paid_at = Column(DateTime(timezone=True), nullable=True)
+    status = Column(String(20), nullable=False, default="pendente", index=True)
+    payment_method = Column(String(40), nullable=True)
+    order_id = Column(Integer, nullable=True, unique=True, index=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class CashSession(Base):
+    __tablename__ = "cash_sessions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    opened_by = Column(String(120), nullable=False, default="Equipe do caixa")
+    opened_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+    opening_amount = Column(Numeric(12, 2), nullable=False, default=0)
+    closed_by = Column(String(120), nullable=True)
+    closed_at = Column(DateTime(timezone=True), nullable=True)
+    expected_amount = Column(Numeric(12, 2), nullable=True)
+    counted_amount = Column(Numeric(12, 2), nullable=True)
+    difference = Column(Numeric(12, 2), nullable=True)
+    status = Column(String(20), nullable=False, default="aberta", index=True)

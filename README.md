@@ -56,6 +56,9 @@ Depois, acesse:
 - `POST /api/ingredients/{id}/movements` — entradas, saídas e ajustes
 - `GET/PUT /api/menu/{id}/recipe` — ficha técnica de cada prato
 - `GET /api/stock/dashboard` — resumo e valor do estoque
+- `GET /api/finance/dashboard` — receitas, despesas, resultado e contas pendentes
+- `GET/POST /api/finance/entries` — contas a pagar e a receber
+- `POST /api/finance/cash-session/open` e `/close` — abertura e fechamento de caixa
 
 ## Testes
 
@@ -71,4 +74,4 @@ Copie `.env.example` para `.env` e ajuste os valores locais. Nunca envie senhas,
 
 ## Status
 
-Módulos 1 e 2 com interface visual ligada à API Python/FastAPI e ao banco de dados: operação do salão/cozinha/caixa e estoque com fichas técnicas, alertas de mínimo e baixa automática ao enviar pedidos para a cozinha. Ao abrir `frontend/index.html` sem o servidor, a tela entra em modo demonstração temporário.
+Módulos 1, 2 e 3 com interface visual ligada à API Python/FastAPI e ao banco de dados: operação do salão/cozinha, estoque com fichas técnicas e baixa automática, e financeiro com receita automática das comandas, contas a pagar/receber e fechamento de caixa. Ao abrir `frontend/index.html` sem o servidor, a tela entra em modo demonstração temporário.

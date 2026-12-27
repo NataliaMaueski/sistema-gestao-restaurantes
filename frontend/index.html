@@ -126,6 +126,7 @@
     <button class="tab" data-view="cozinha">👩‍🍳 Cozinha</button>
     <button class="tab" data-view="cardapio">📖 Cardápio</button>
     <button class="tab" data-view="estoque">📦 Estoque</button>
+    <button class="tab" data-view="financeiro">💰 Financeiro</button>
   </nav>
 
   <main>
@@ -248,6 +249,44 @@
       </div>
     </section>
 
+    <section id="view-financeiro" class="view hidden">
+      <div class="card" style="margin-bottom:16px">
+        <h2>Financeiro</h2>
+        <p class="hint">Vendas fechadas no salão entram automaticamente como receita. Controle contas a pagar, a receber e o caixa do dia.</p>
+        <div id="financeSummary" class="stats" style="margin:16px 0 0"></div>
+        <div id="paymentSummary" style="margin-top:14px"></div>
+      </div>
+      <div class="layout">
+        <div class="card">
+          <h2>Lançamentos</h2>
+          <p class="hint">Baixe uma conta quando ela for paga ou recebida.</p>
+          <label for="settleMethod">Forma usada na baixa</label>
+          <select id="settleMethod"><option>Pix</option><option>Cartão de crédito</option><option>Cartão de débito</option><option>Dinheiro</option><option>Boleto</option><option>Transferência</option></select>
+          <div id="financialEntries" style="margin-top:14px"></div>
+        </div>
+        <aside>
+          <div class="card" style="margin-bottom:16px">
+            <h2>Caixa</h2>
+            <div id="cashSession"></div>
+          </div>
+          <div class="card">
+            <h2>Novo lançamento</h2>
+            <form id="financeForm">
+              <div class="grid2">
+                <div><label for="financeType">Tipo</label><select id="financeType"><option value="despesa">Despesa / a pagar</option><option value="receita">Receita / a receber</option></select></div>
+                <div><label for="financeAmount">Valor</label><input id="financeAmount" type="number" min="0.01" step="0.01" required placeholder="Ex.: 840,50" /></div>
+              </div>
+              <label for="financeCategory">Categoria</label><input id="financeCategory" required placeholder="Fornecedores, aluguel, eventos..." />
+              <label for="financeDescription">Descrição</label><input id="financeDescription" required placeholder="Ex.: Compra de hortifruti" />
+              <label for="financeDue">Vencimento</label><input id="financeDue" type="date" required />
+              <label for="financeStatus">Situação</label><select id="financeStatus"><option value="pendente">Pendente</option><option value="pago">Já pago/recebido</option></select>
+              <button class="btn" style="width:100%;margin-top:16px" type="submit">Salvar lançamento</button>
+            </form>
+          </div>
+        </aside>
+      </div>
+    </section>
+
   </main>
 
   <footer id="dataMode">Conectando à API...</footer>
@@ -324,7 +363,13 @@ function seedState(){
     ],
     recipes:{3:[{ingredient_id:5,quantity:0.12}]},
     movements:[{id:1,ingredient_id:5,movement_type:'entrada',quantity:1.2,reason:'Estoque inicial de demonstração',created_at:new Date().toISOString()}],
-    stockDashboard:{insumos:3,abaixo_do_minimo:2,valor_em_estoque:412.4,movimentacoes_hoje:1}
+    stockDashboard:{insumos:3,abaixo_do_minimo:2,valor_em_estoque:412.4,movimentacoes_hoje:1},
+    financeDashboard:{receitas_hoje:0,despesas_hoje:0,receitas_mes:1890.4,despesas_mes:1120.75,resultado_mes:769.65,a_receber:3500,a_pagar:20140.5,vencidas:0,receitas_por_pagamento_hoje:{}},
+    financialEntries:[
+      {id:1,entry_type:'despesa',category:'Fornecedores',description:'Compra de cogumelos e hortifruti',amount:840.5,due_date:new Date(Date.now()+2*864e5).toISOString(),status:'pendente',payment_method:null,overdue:false},
+      {id:2,entry_type:'receita',category:'Eventos',description:'Reserva de evento corporativo',amount:3500,due_date:new Date(Date.now()+4*864e5).toISOString(),status:'pendente',payment_method:null,overdue:false}
+    ],
+    cashSession:{id:1,opened_by:'Equipe do caixa',opened_at:new Date().toISOString(),opening_amount:300,status:'aberta'}
   };
 }
 
@@ -361,10 +406,11 @@ function formatTime(value){
 }
 
 async function loadData(showMessage=false){
-  const [dashboard,tables,menu,reservations,orders,tickets,ingredients,movements,stockDashboard] = await Promise.all([
+  const [dashboard,tables,menu,reservations,orders,tickets,ingredients,movements,stockDashboard,financeDashboard,financialEntries,cashSession] = await Promise.all([
     api('/api/dashboard'), api('/api/tables'), api('/api/menu'),
     api('/api/reservations'), api('/api/orders'), api('/api/kitchen/tickets'),
-    api('/api/ingredients'), api('/api/stock/movements?limit=30'), api('/api/stock/dashboard')
+    api('/api/ingredients'), api('/api/stock/movements?limit=30'), api('/api/stock/dashboard'),
+    api('/api/finance/dashboard'), api('/api/finance/entries'), api('/api/finance/cash-session/current')
   ]);
   const recipeLists = await Promise.all(menu.map(item=>api(`/api/menu/${item.id}/recipe`)));
   const recipes = {};
@@ -401,7 +447,7 @@ async function loadData(showMessage=false){
       status:kitchenFromApi[ticket.status] || 'new', createdAt:formatTime(ticket.sent_at),
       items:ticket.items.map(item=>({id:item.id,name:item.name,qty:item.quantity,note:item.note}))
     })),
-    ingredients, movements, recipes, stockDashboard
+    ingredients, movements, recipes, stockDashboard, financeDashboard, financialEntries, cashSession
   };
   apiMode = true;
   $('#connectionStatus').textContent = 'Conectado à API';
@@ -522,7 +568,7 @@ function renderFullMenu(){
   $('#fullMenu').innerHTML=filtered.length ? filtered.map(menuCard).join('') : '<div class="empty">Nenhum item encontrado.</div>';
 }
 
-function render(){ renderStats(); renderTables(); renderDetail(); renderReservations(); renderKitchen(); renderFullMenu(); renderStock(); }
+function render(){ renderStats(); renderTables(); renderDetail(); renderReservations(); renderKitchen(); renderFullMenu(); renderStock(); renderFinance(); }
 function selectTable(id){ state.selectedTable=id; render(); }
 function setCategory(cat){ state.category=cat; render(); }
 
@@ -807,6 +853,104 @@ $('#recipeForm').addEventListener('submit',async event=>{
   items.push({ingredient_id:ingredientId,quantity});
   await saveRecipe(dishId,items,'Ficha técnica atualizada.');
   $('#recipeQty').value='';
+});
+
+
+
+const formatDate = value => value ? new Date(value).toLocaleDateString('pt-BR') : '';
+
+function renderFinance(){
+  const d=state.financeDashboard || {};
+  $('#financeSummary').innerHTML=`
+    <div class="stat"><span>Receitas de hoje</span><strong>${money(d.receitas_hoje)}</strong></div>
+    <div class="stat"><span>Resultado do mês</span><strong>${money(d.resultado_mes)}</strong></div>
+    <div class="stat"><span>A receber</span><strong>${money(d.a_receber)}</strong></div>
+    <div class="stat"><span>A pagar</span><strong>${money(d.a_pagar)}</strong></div>`;
+  const payments=Object.entries(d.receitas_por_pagamento_hoje || {});
+  $('#paymentSummary').innerHTML=payments.length
+    ? `<strong>Recebido hoje:</strong> ${payments.map(([method,value])=>`${method}: ${money(value)}`).join(' · ')}`
+    : '<span class="muted">Nenhuma receita recebida hoje ainda. Feche uma comanda para ver o lançamento automático.</span>';
+
+  const entries=[...(state.financialEntries || [])].filter(e=>e.status!=='cancelado')
+    .sort((a,b)=>String(a.due_date).localeCompare(String(b.due_date)));
+  $('#financialEntries').innerHTML=entries.length ? entries.map(entry=>{
+    const income=entry.entry_type==='receita';
+    const badge=entry.status==='pago'?'livre':entry.overdue?'ocupada':'reservada';
+    const label=entry.status==='pago'?(income?'Recebido':'Pago'):entry.overdue?'Vencido':'Pendente';
+    return `<div class="item">
+      <div><strong>${income?'↗':'↘'} ${entry.description}</strong>
+      <small>${entry.category} · vencimento ${formatDate(entry.due_date)}${entry.payment_method?` · ${entry.payment_method}`:''}</small>
+      ${entry.status==='pendente'?`<div class="actions" style="margin-top:8px"><button class="btn small" onclick="settleEntry(${entry.id})">Baixar</button><button class="btn small secondary" onclick="cancelEntry(${entry.id})">Cancelar</button></div>`:''}
+      </div>
+      <div style="text-align:right"><span class="status ${badge}">${label}</span><br><strong>${income?'+':'−'} ${money(entry.amount)}</strong></div>
+    </div>`;
+  }).join('') : '<div class="empty">Nenhum lançamento financeiro.</div>';
+
+  const session=state.cashSession;
+  $('#cashSession').innerHTML=session ? `
+    <p><span class="status livre">Caixa aberto</span></p>
+    <p class="muted">Aberto por ${session.opened_by} às ${formatTime(session.opened_at)}<br>Fundo inicial: <strong>${money(session.opening_amount)}</strong></p>
+    <label for="countedAmount">Valor contado no fechamento</label>
+    <input id="countedAmount" type="number" min="0" step="0.01" placeholder="Ex.: 300,00" />
+    <button class="btn" style="width:100%;margin-top:14px" onclick="closeCashSession()">Fechar caixa</button>`
+  : `
+    <p><span class="status reservada">Caixa fechado</span></p>
+    <label for="openingAmount">Fundo inicial</label>
+    <input id="openingAmount" type="number" min="0" step="0.01" value="300" />
+    <button class="btn" style="width:100%;margin-top:14px" onclick="openCashSession()">Abrir caixa</button>`;
+}
+
+async function settleEntry(id){
+  const method=$('#settleMethod').value;
+  await runAction(async()=>{
+    if(apiMode) await api(`/api/finance/entries/${id}/settle`,{method:'POST',body:JSON.stringify({payment_method:method})});
+    else { const entry=state.financialEntries.find(e=>e.id===id); entry.status='pago'; entry.payment_method=method; }
+  },'Lançamento baixado.');
+}
+
+async function cancelEntry(id){
+  await runAction(async()=>{
+    if(apiMode) await api(`/api/finance/entries/${id}/cancel`,{method:'POST'});
+    else state.financialEntries=state.financialEntries.filter(e=>e.id!==id);
+  },'Lançamento cancelado.');
+}
+
+async function openCashSession(){
+  const amount=$('#openingAmount').value || '0';
+  await runAction(async()=>{
+    if(apiMode) await api('/api/finance/cash-session/open',{method:'POST',body:JSON.stringify({opened_by:'Equipe do caixa',opening_amount:amount})});
+    else state.cashSession={id:Date.now(),opened_by:'Equipe do caixa',opened_at:new Date().toISOString(),opening_amount:Number(amount),status:'aberta'};
+  },'Caixa aberto.');
+}
+
+async function closeCashSession(){
+  const counted=$('#countedAmount').value;
+  if(counted===''){ toast('Informe o valor contado para fechar o caixa.'); return; }
+  let message='Caixa fechado.';
+  await runAction(async()=>{
+    if(apiMode){
+      const session=await api('/api/finance/cash-session/close',{method:'POST',body:JSON.stringify({closed_by:'Equipe do caixa',counted_amount:counted})});
+      message=`Caixa fechado. Esperado ${money(session.expected_amount)}, contado ${money(session.counted_amount)}, diferença ${money(session.difference)}.`;
+    } else state.cashSession=null;
+  });
+  toast(message);
+}
+
+
+$('#financeForm').addEventListener('submit',async event=>{
+  event.preventDefault();
+  const due=new Date($('#financeDue').value+'T12:00:00');
+  const payload={
+    entry_type:$('#financeType').value,category:$('#financeCategory').value.trim(),
+    description:$('#financeDescription').value.trim(),amount:$('#financeAmount').value,
+    due_date:due.toISOString(),status:$('#financeStatus').value,
+    payment_method:$('#financeStatus').value==='pago'?$('#settleMethod').value:null
+  };
+  await runAction(async()=>{
+    if(apiMode) await api('/api/finance/entries',{method:'POST',body:JSON.stringify(payload)});
+    else state.financialEntries.push({id:Date.now(),...payload,amount:Number(payload.amount),overdue:false});
+  },'Lançamento financeiro salvo.');
+  event.target.reset();
 });
 
 

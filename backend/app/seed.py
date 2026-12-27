@@ -3,7 +3,7 @@ from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
-from .models import Ingredient, MenuItem, Order, OrderItem, RecipeItem, Reservation, RestaurantTable, StockMovement
+from .models import CashSession, FinancialEntry, Ingredient, MenuItem, Order, OrderItem, RecipeItem, Reservation, RestaurantTable, StockMovement
 
 MENU = [
     ("Burrata com tomates confit", "Burrata cremosa, pesto de manjericão e torrada artesanal", "54.00", "Entradas"),
@@ -84,9 +84,36 @@ def seed_inventory(db: Session) -> None:
     db.commit()
 
 
+def seed_finance(db: Session) -> None:
+    if db.query(FinancialEntry).filter(FinancialEntry.order_id.is_(None)).first():
+        return
+    now = datetime.now(timezone.utc)
+    entries = [
+        FinancialEntry(entry_type="despesa", category="Aluguel", description="Aluguel da unidade Centro",
+                       amount=Decimal("6500"), due_date=now + timedelta(days=5)),
+        FinancialEntry(entry_type="despesa", category="Fornecedores", description="Compra de cogumelos e hortifruti",
+                       amount=Decimal("840.50"), due_date=now + timedelta(days=2)),
+        FinancialEntry(entry_type="despesa", category="Utilidades", description="Conta de energia",
+                       amount=Decimal("1120.75"), due_date=now - timedelta(days=3),
+                       paid_at=now - timedelta(days=3), status="pago", payment_method="Boleto"),
+        FinancialEntry(entry_type="despesa", category="Equipe", description="Folha de pagamento",
+                       amount=Decimal("12800"), due_date=now + timedelta(days=7)),
+        FinancialEntry(entry_type="receita", category="Eventos", description="Reserva de evento corporativo",
+                       amount=Decimal("3500"), due_date=now + timedelta(days=4)),
+        FinancialEntry(entry_type="receita", category="Delivery", description="Repasse de aplicativo de delivery",
+                       amount=Decimal("1890.40"), due_date=now - timedelta(days=1),
+                       paid_at=now - timedelta(days=1), status="pago", payment_method="Transferência"),
+    ]
+    db.add_all(entries)
+    if not db.query(CashSession).first():
+        db.add(CashSession(opened_by="Equipe do caixa", opening_amount=Decimal("300")))
+    db.commit()
+
+
 def seed_database(db: Session) -> None:
     if db.query(RestaurantTable).first():
         seed_inventory(db)
+        seed_finance(db)
         return
 
     seats = [2, 2, 4, 4, 4, 6, 2, 4, 6, 8, 4, 2]
@@ -166,3 +193,4 @@ def seed_database(db: Session) -> None:
     )
     db.commit()
     seed_inventory(db)
+    seed_finance(db)
