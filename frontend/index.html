@@ -127,6 +127,7 @@
     <button class="tab" data-view="cardapio">📖 Cardápio</button>
     <button class="tab" data-view="estoque">📦 Estoque</button>
     <button class="tab" data-view="financeiro">💰 Financeiro</button>
+    <button class="tab" data-view="relatorios">📊 Relatórios</button>
   </nav>
 
   <main>
@@ -287,6 +288,42 @@
       </div>
     </section>
 
+    <section id="view-relatorios" class="view hidden">
+      <div class="card" style="margin-bottom:16px">
+        <h2>Relatórios de vendas</h2>
+        <p class="hint">Acompanhe faturamento, ticket médio, produtos mais vendidos e desempenho por mesa e atendente.</p>
+        <div class="actions" style="margin-top:14px">
+          <button class="btn small secondary" onclick="setReportPeriod(7)">7 dias</button>
+          <button class="btn small secondary" onclick="setReportPeriod(30)">30 dias</button>
+          <button class="btn small secondary" onclick="setReportPeriod(90)">90 dias</button>
+          <a class="btn small" id="exportCsv" href="/api/reports/export.csv" style="text-decoration:none">Exportar CSV</a>
+        </div>
+        <div id="reportSummary" class="stats" style="margin:16px 0 0"></div>
+      </div>
+      <div class="card" style="margin-bottom:16px">
+        <h2>Vendas por dia</h2>
+        <div id="salesChart" style="margin-top:16px"></div>
+      </div>
+      <div class="layout">
+        <div class="card">
+          <h2>Produtos mais vendidos</h2>
+          <div id="productRanking"></div>
+          <h2 style="margin-top:24px">Formas de pagamento</h2>
+          <div id="paymentRanking"></div>
+        </div>
+        <aside>
+          <div class="card" style="margin-bottom:16px">
+            <h2>Mesas com maior faturamento</h2>
+            <div id="tableRanking"></div>
+          </div>
+          <div class="card">
+            <h2>Atendentes</h2>
+            <div id="waiterRanking"></div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
   </main>
 
   <footer id="dataMode">Conectando à API...</footer>
@@ -333,6 +370,7 @@ const demoMenuItems = [
 
 let menuItems = [...demoMenuItems];
 let apiMode = false;
+let reportDays = 30;
 
 function seedState(){
   const tables = Array.from({length:12},(_,i)=>({
@@ -369,7 +407,11 @@ function seedState(){
       {id:1,entry_type:'despesa',category:'Fornecedores',description:'Compra de cogumelos e hortifruti',amount:840.5,due_date:new Date(Date.now()+2*864e5).toISOString(),status:'pendente',payment_method:null,overdue:false},
       {id:2,entry_type:'receita',category:'Eventos',description:'Reserva de evento corporativo',amount:3500,due_date:new Date(Date.now()+4*864e5).toISOString(),status:'pendente',payment_method:null,overdue:false}
     ],
-    cashSession:{id:1,opened_by:'Equipe do caixa',opened_at:new Date().toISOString(),opening_amount:300,status:'aberta'}
+    cashSession:{id:1,opened_by:'Equipe do caixa',opened_at:new Date().toISOString(),opening_amount:300,status:'aberta'},
+    report:{total_sales:6840.2,orders:21,items_sold:63,average_ticket:325.72,by_day:[{date:new Date(Date.now()-6*864e5).toISOString().slice(0,10),orders:3,total:842},{date:new Date(Date.now()-3*864e5).toISOString().slice(0,10),orders:3,total:1015},{date:new Date().toISOString().slice(0,10),orders:3,total:1180}],by_payment:[{payment_method:'Pix',orders:9,total:3020},{payment_method:'Cartão de crédito',orders:7,total:2410}]},
+    productRanking:[{name:'Risoto de cogumelos',category:'Pratos principais',quantity:14,revenue:1204},{name:'Suco natural',category:'Bebidas',quantity:18,revenue:324}],
+    tableRanking:[{table_number:4,orders:5,total:1640,average_ticket:328}],
+    waiterRanking:[{waiter:'Ana',orders:8,items:24,total:2610,average_ticket:326.25}]
   };
 }
 
@@ -412,6 +454,12 @@ async function loadData(showMessage=false){
     api('/api/ingredients'), api('/api/stock/movements?limit=30'), api('/api/stock/dashboard'),
     api('/api/finance/dashboard'), api('/api/finance/entries'), api('/api/finance/cash-session/current')
   ]);
+  const reportStart = new Date(Date.now()-(reportDays-1)*864e5).toISOString().slice(0,10);
+  const reportQuery = `?start=${reportStart}`;
+  const [report,productRanking,tableRanking,waiterRanking] = await Promise.all([
+    api('/api/reports/sales'+reportQuery), api('/api/reports/products'+reportQuery),
+    api('/api/reports/tables'+reportQuery), api('/api/reports/waiters'+reportQuery)
+  ]);
   const recipeLists = await Promise.all(menu.map(item=>api(`/api/menu/${item.id}/recipe`)));
   const recipes = {};
   menu.forEach((item,index)=>{ recipes[item.id]=recipeLists[index]; });
@@ -447,7 +495,7 @@ async function loadData(showMessage=false){
       status:kitchenFromApi[ticket.status] || 'new', createdAt:formatTime(ticket.sent_at),
       items:ticket.items.map(item=>({id:item.id,name:item.name,qty:item.quantity,note:item.note}))
     })),
-    ingredients, movements, recipes, stockDashboard, financeDashboard, financialEntries, cashSession
+    ingredients, movements, recipes, stockDashboard, financeDashboard, financialEntries, cashSession, report, productRanking, tableRanking, waiterRanking
   };
   apiMode = true;
   $('#connectionStatus').textContent = 'Conectado à API';
@@ -568,7 +616,7 @@ function renderFullMenu(){
   $('#fullMenu').innerHTML=filtered.length ? filtered.map(menuCard).join('') : '<div class="empty">Nenhum item encontrado.</div>';
 }
 
-function render(){ renderStats(); renderTables(); renderDetail(); renderReservations(); renderKitchen(); renderFullMenu(); renderStock(); renderFinance(); }
+function render(){ renderStats(); renderTables(); renderDetail(); renderReservations(); renderKitchen(); renderFullMenu(); renderStock(); renderFinance(); renderReports(); }
 function selectTable(id){ state.selectedTable=id; render(); }
 function setCategory(cat){ state.category=cat; render(); }
 
@@ -952,6 +1000,54 @@ $('#financeForm').addEventListener('submit',async event=>{
   },'Lançamento financeiro salvo.');
   event.target.reset();
 });
+
+
+
+function rankingRow(title, subtitle, value){
+  return `<div class="item"><div><strong>${title}</strong><small>${subtitle}</small></div><strong>${value}</strong></div>`;
+}
+
+function renderReports(){
+  const report=state.report || {};
+  const start=new Date(Date.now()-(reportDays-1)*864e5).toISOString().slice(0,10);
+  $('#exportCsv').href=apiMode ? `/api/reports/export.csv?start=${start}` : '#';
+  $('#reportSummary').innerHTML=`
+    <div class="stat"><span>Vendas no período</span><strong>${money(report.total_sales)}</strong></div>
+    <div class="stat"><span>Comandas fechadas</span><strong>${report.orders || 0}</strong></div>
+    <div class="stat"><span>Ticket médio</span><strong>${money(report.average_ticket)}</strong></div>
+    <div class="stat"><span>Itens vendidos</span><strong>${report.items_sold || 0}</strong></div>`;
+
+  const days=report.by_day || [];
+  const max=Math.max(1,...days.map(day=>Number(day.total)));
+  $('#salesChart').innerHTML=days.length ? days.map(day=>`
+    <div style="display:grid;grid-template-columns:92px 1fr 110px;gap:10px;align-items:center;margin:9px 0">
+      <span class="muted small">${formatDate(day.date+'T12:00:00')}</span>
+      <div style="height:18px;background:var(--surface-2,#eee);border-radius:999px;overflow:hidden"><div style="height:100%;width:${Math.max(3,Number(day.total)/max*100)}%;background:var(--green);border-radius:999px"></div></div>
+      <strong style="text-align:right">${money(day.total)}</strong>
+    </div>`).join('') : '<div class="empty">Nenhuma venda fechada no período.</div>';
+
+  $('#productRanking').innerHTML=(state.productRanking || []).slice(0,10).map((item,index)=>
+    rankingRow(`${index+1}. ${item.name}`,`${item.category} · ${item.quantity} vendidos`,money(item.revenue))
+  ).join('') || '<div class="empty">Sem produtos vendidos no período.</div>';
+
+  $('#paymentRanking').innerHTML=(report.by_payment || []).map(item=>
+    rankingRow(item.payment_method,`${item.orders} comandas`,money(item.total))
+  ).join('') || '<div class="empty">Sem pagamentos no período.</div>';
+
+  $('#tableRanking').innerHTML=(state.tableRanking || []).slice(0,8).map(item=>
+    rankingRow(`Mesa ${item.table_number}`,`${item.orders} comandas · ticket ${money(item.average_ticket)}`,money(item.total))
+  ).join('') || '<div class="empty">Sem mesas no período.</div>';
+
+  $('#waiterRanking').innerHTML=(state.waiterRanking || []).map(item=>
+    rankingRow(item.waiter,`${item.orders} comandas · ${item.items} itens · ticket ${money(item.average_ticket)}`,money(item.total))
+  ).join('') || '<div class="empty">Sem atendentes no período.</div>';
+}
+
+async function setReportPeriod(days){
+  reportDays=days;
+  if(apiMode) await runAction(async()=>{},`Relatório dos últimos ${days} dias atualizado.`);
+  else { renderReports(); toast(`Período de ${days} dias selecionado.`); }
+}
 
 
 render();

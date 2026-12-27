@@ -1,5 +1,7 @@
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+import csv
+from datetime import date, datetime, time, timedelta, timezone
+import io
 from decimal import Decimal
 from pathlib import Path
 
@@ -797,3 +799,142 @@ def close_cash_session(payload: CashSessionClose, db: Session = Depends(get_db))
     db.commit()
     db.refresh(session)
     return session
+
+
+def report_period(start: date | None, end: date | None):
+    today = datetime.now(timezone.utc).date()
+    end_date = end or today
+    start_date = start or (end_date - timedelta(days=29))
+    if start_date > end_date:
+        raise HTTPException(status_code=422, detail="A data inicial não pode ser maior que a final")
+    return (
+        datetime.combine(start_date, time.min, tzinfo=timezone.utc),
+        datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=timezone.utc),
+        start_date,
+        end_date,
+    )
+
+
+def closed_orders(db: Session, start: date | None, end: date | None):
+    start_at, end_at, start_date, end_date = report_period(start, end)
+    orders = (
+        db.query(Order)
+        .options(joinedload(Order.items).joinedload(OrderItem.menu_item), joinedload(Order.table))
+        .filter(Order.status == "fechada", Order.closed_at >= start_at, Order.closed_at < end_at)
+        .order_by(Order.closed_at)
+        .all()
+    )
+    return orders, start_date, end_date
+
+
+@app.get("/api/reports/sales", tags=["Relatórios"])
+def sales_report(start: date | None = None, end: date | None = None, db: Session = Depends(get_db)):
+    orders, start_date, end_date = closed_orders(db, start, end)
+    total = sum((order.total or Decimal("0") for order in orders), Decimal("0"))
+    subtotal = sum((order.subtotal or Decimal("0") for order in orders), Decimal("0"))
+    service_fees = sum((order.service_fee or Decimal("0") for order in orders), Decimal("0"))
+    items_sold = sum(item.quantity for order in orders for item in order.items)
+
+    by_day: dict[str, dict] = {}
+    by_payment: dict[str, dict] = {}
+    for order in orders:
+        closed_at = order.closed_at
+        if closed_at.tzinfo is None:
+            closed_at = closed_at.replace(tzinfo=timezone.utc)
+        day_key = closed_at.date().isoformat()
+        day = by_day.setdefault(day_key, {"date": day_key, "orders": 0, "total": Decimal("0")})
+        day["orders"] += 1
+        day["total"] += order.total or Decimal("0")
+        method = order.payment_method or "Não informado"
+        payment = by_payment.setdefault(method, {"payment_method": method, "orders": 0, "total": Decimal("0")})
+        payment["orders"] += 1
+        payment["total"] += order.total or Decimal("0")
+
+    return {
+        "start": start_date,
+        "end": end_date,
+        "total_sales": total.quantize(Decimal("0.01")),
+        "subtotal": subtotal.quantize(Decimal("0.01")),
+        "service_fees": service_fees.quantize(Decimal("0.01")),
+        "orders": len(orders),
+        "items_sold": items_sold,
+        "average_ticket": (total / len(orders)).quantize(Decimal("0.01")) if orders else Decimal("0"),
+        "by_day": sorted(by_day.values(), key=lambda item: item["date"]),
+        "by_payment": sorted(by_payment.values(), key=lambda item: item["total"], reverse=True),
+    }
+
+
+@app.get("/api/reports/products", tags=["Relatórios"])
+def products_report(start: date | None = None, end: date | None = None, db: Session = Depends(get_db)):
+    orders, _, _ = closed_orders(db, start, end)
+    products: dict[int, dict] = {}
+    for order in orders:
+        for item in order.items:
+            product = products.setdefault(item.menu_item_id, {
+                "menu_item_id": item.menu_item_id,
+                "name": item.menu_item.name,
+                "category": item.menu_item.category,
+                "quantity": 0,
+                "revenue": Decimal("0"),
+            })
+            product["quantity"] += item.quantity
+            product["revenue"] += item.unit_price * item.quantity
+    return sorted(products.values(), key=lambda item: (item["quantity"], item["revenue"]), reverse=True)
+
+
+@app.get("/api/reports/tables", tags=["Relatórios"])
+def tables_report(start: date | None = None, end: date | None = None, db: Session = Depends(get_db)):
+    orders, _, _ = closed_orders(db, start, end)
+    tables: dict[int, dict] = {}
+    for order in orders:
+        table = tables.setdefault(order.table_id, {
+            "table_id": order.table_id, "table_number": order.table.number,
+            "orders": 0, "total": Decimal("0"),
+        })
+        table["orders"] += 1
+        table["total"] += order.total or Decimal("0")
+    for table in tables.values():
+        table["average_ticket"] = (table["total"] / table["orders"]).quantize(Decimal("0.01"))
+    return sorted(tables.values(), key=lambda item: item["total"], reverse=True)
+
+
+@app.get("/api/reports/waiters", tags=["Relatórios"])
+def waiters_report(start: date | None = None, end: date | None = None, db: Session = Depends(get_db)):
+    orders, _, _ = closed_orders(db, start, end)
+    waiters: dict[str, dict] = {}
+    for order in orders:
+        waiter = waiters.setdefault(order.waiter, {
+            "waiter": order.waiter, "orders": 0, "items": 0, "total": Decimal("0"),
+        })
+        waiter["orders"] += 1
+        waiter["items"] += sum(item.quantity for item in order.items)
+        waiter["total"] += order.total or Decimal("0")
+    for waiter in waiters.values():
+        waiter["average_ticket"] = (waiter["total"] / waiter["orders"]).quantize(Decimal("0.01"))
+    return sorted(waiters.values(), key=lambda item: item["total"], reverse=True)
+
+
+@app.get("/api/reports/export.csv", tags=["Relatórios"])
+def export_sales_csv(start: date | None = None, end: date | None = None, db: Session = Depends(get_db)):
+    orders, start_date, end_date = closed_orders(db, start, end)
+    output = io.StringIO()
+    writer = csv.writer(output, delimiter=";")
+    writer.writerow(["comanda", "data_fechamento", "mesa", "atendente", "pagamento", "subtotal", "taxa_servico", "total", "itens"])
+    for order in orders:
+        writer.writerow([
+            order.id,
+            order.closed_at.isoformat() if order.closed_at else "",
+            order.table.number,
+            order.waiter,
+            order.payment_method or "",
+            str(order.subtotal or Decimal("0")).replace(".", ","),
+            str(order.service_fee or Decimal("0")).replace(".", ","),
+            str(order.total or Decimal("0")).replace(".", ","),
+            sum(item.quantity for item in order.items),
+        ])
+    filename = f"vendas-{start_date.isoformat()}-a-{end_date.isoformat()}.csv"
+    return Response(
+        content="\ufeff" + output.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

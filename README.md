@@ -59,6 +59,9 @@ Depois, acesse:
 - `GET /api/finance/dashboard` — receitas, despesas, resultado e contas pendentes
 - `GET/POST /api/finance/entries` — contas a pagar e a receber
 - `POST /api/finance/cash-session/open` e `/close` — abertura e fechamento de caixa
+- `GET /api/reports/sales` — vendas por período, dia e forma de pagamento
+- `GET /api/reports/products`, `/tables` e `/waiters` — rankings gerenciais
+- `GET /api/reports/export.csv` — exportação das vendas para Excel
 
 ## Testes
 
@@ -74,4 +77,4 @@ Copie `.env.example` para `.env` e ajuste os valores locais. Nunca envie senhas,
 
 ## Status
 
-Módulos 1, 2 e 3 com interface visual ligada à API Python/FastAPI e ao banco de dados: operação do salão/cozinha, estoque com fichas técnicas e baixa automática, e financeiro com receita automática das comandas, contas a pagar/receber e fechamento de caixa. Ao abrir `frontend/index.html` sem o servidor, a tela entra em modo demonstração temporário.
+Módulos 1 a 4 com interface visual ligada à API Python/FastAPI e ao banco de dados: operação do salão/cozinha, estoque com fichas técnicas e baixa automática, financeiro com contas e caixa, e relatórios de vendas por período, produto, mesa e atendente com exportação CSV. Ao abrir `frontend/index.html` sem o servidor, a tela entra em modo demonstração temporário.

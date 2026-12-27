@@ -168,3 +168,28 @@ def test_closed_order_creates_financial_entry():
         ]
         assert len(sales_after) == len(sales_before) + 1
         assert sales_after[-1]["order_id"] == order["id"]
+
+
+def test_sales_reports_and_csv_export():
+    with TestClient(app) as client:
+        report = client.get("/api/reports/sales").json()
+        assert report["orders"] >= 21
+        assert float(report["total_sales"]) > 0
+        assert float(report["average_ticket"]) > 0
+        assert report["by_day"]
+        assert report["by_payment"]
+
+        products = client.get("/api/reports/products").json()
+        assert products
+        assert products[0]["quantity"] >= products[-1]["quantity"]
+
+        tables = client.get("/api/reports/tables").json()
+        waiters = client.get("/api/reports/waiters").json()
+        assert tables and waiters
+        assert sum(t["orders"] for t in tables) == report["orders"]
+        assert sum(w["orders"] for w in waiters) == report["orders"]
+
+        export = client.get("/api/reports/export.csv")
+        assert export.status_code == 200
+        assert "comanda;data_fechamento;mesa" in export.text
+        assert "attachment" in export.headers["content-disposition"]

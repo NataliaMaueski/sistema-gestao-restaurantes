@@ -110,10 +110,54 @@ def seed_finance(db: Session) -> None:
     db.commit()
 
 
+def seed_sales_history(db: Session) -> None:
+    today_start = datetime.combine(datetime.now(timezone.utc).date(), time.min, tzinfo=timezone.utc)
+    if db.query(Order).filter(Order.status == "fechada", Order.closed_at < today_start).first():
+        return
+    tables = db.query(RestaurantTable).order_by(RestaurantTable.number).all()
+    menu = db.query(MenuItem).order_by(MenuItem.id).all()
+    if not tables or not menu:
+        return
+    waiters = ["Ana", "Bruno", "Carla"]
+    payments = ["Pix", "Cartão de crédito", "Cartão de débito", "Dinheiro"]
+    for index in range(21):
+        days_ago = 7 - (index // 3)
+        closed_at = today_start - timedelta(days=days_ago) + timedelta(hours=12 + (index % 3) * 3, minutes=15)
+        table = tables[(index * 5) % len(tables)]
+        first = menu[(index * 3) % len(menu)]
+        second = menu[(index * 5 + 2) % len(menu)]
+        items_data = [(first, 1 + index % 3), (second, 1 + (index + 1) % 2)]
+        subtotal = sum((item.price * qty for item, qty in items_data), Decimal("0"))
+        service_fee = (subtotal * Decimal("0.10")).quantize(Decimal("0.01"))
+        order = Order(
+            table_id=table.id, waiter=waiters[index % len(waiters)], status="fechada",
+            opened_at=closed_at - timedelta(hours=1), closed_at=closed_at,
+            payment_method=payments[index % len(payments)], subtotal=subtotal,
+            service_fee=service_fee, total=subtotal + service_fee,
+        )
+        db.add(order)
+        db.flush()
+        for item, qty in items_data:
+            db.add(OrderItem(
+                order_id=order.id, menu_item_id=item.id, quantity=qty,
+                unit_price=item.price, kitchen_status="entregue",
+                created_at=closed_at - timedelta(minutes=45),
+                sent_at=closed_at - timedelta(minutes=40), stock_deducted=True,
+            ))
+        db.add(FinancialEntry(
+            entry_type="receita", category="Vendas",
+            description=f"Comanda {order.id} · Mesa {table.number}",
+            amount=order.total, due_date=closed_at, paid_at=closed_at,
+            status="pago", payment_method=order.payment_method, order_id=order.id,
+        ))
+    db.commit()
+
+
 def seed_database(db: Session) -> None:
     if db.query(RestaurantTable).first():
         seed_inventory(db)
         seed_finance(db)
+        seed_sales_history(db)
         return
 
     seats = [2, 2, 4, 4, 4, 6, 2, 4, 6, 8, 4, 2]
@@ -194,3 +238,4 @@ def seed_database(db: Session) -> None:
     db.commit()
     seed_inventory(db)
     seed_finance(db)
+    seed_sales_history(db)
