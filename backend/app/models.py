@@ -14,7 +14,8 @@ class RestaurantTable(Base):
     __tablename__ = "restaurant_tables"
 
     id = Column(Integer, primary_key=True, index=True)
-    number = Column(Integer, unique=True, nullable=False, index=True)
+    unit_id = Column(Integer, nullable=False, default=1, index=True)
+    number = Column(Integer, nullable=False, index=True)
     seats = Column(Integer, nullable=False, default=4)
     status = Column(String(30), nullable=False, default="livre")
 
@@ -52,6 +53,7 @@ class Order(Base):
     __tablename__ = "orders"
 
     id = Column(Integer, primary_key=True, index=True)
+    unit_id = Column(Integer, nullable=False, default=1, index=True)
     table_id = Column(Integer, ForeignKey("restaurant_tables.id"), nullable=False)
     waiter = Column(String(120), nullable=False, default="Equipe do salão")
     status = Column(String(30), nullable=False, default="aberta", index=True)
@@ -88,7 +90,8 @@ class Ingredient(Base):
     __tablename__ = "ingredients"
 
     id = Column(Integer, primary_key=True, index=True)
-    name = Column(String(160), unique=True, nullable=False, index=True)
+    unit_id = Column(Integer, nullable=False, default=1, index=True)
+    name = Column(String(160), nullable=False, index=True)
     unit = Column(String(20), nullable=False, default="un")
     current_stock = Column(Numeric(12, 3), nullable=False, default=0)
     min_stock = Column(Numeric(12, 3), nullable=False, default=0)
@@ -129,6 +132,7 @@ class FinancialEntry(Base):
     __tablename__ = "financial_entries"
 
     id = Column(Integer, primary_key=True, index=True)
+    unit_id = Column(Integer, nullable=False, default=1, index=True)
     entry_type = Column(String(20), nullable=False, index=True)
     category = Column(String(100), nullable=False, default="Outros")
     description = Column(String(240), nullable=False)
@@ -145,6 +149,7 @@ class CashSession(Base):
     __tablename__ = "cash_sessions"
 
     id = Column(Integer, primary_key=True, index=True)
+    unit_id = Column(Integer, nullable=False, default=1, index=True)
     opened_by = Column(String(120), nullable=False, default="Equipe do caixa")
     opened_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
     opening_amount = Column(Numeric(12, 2), nullable=False, default=0)
@@ -154,3 +159,37 @@ class CashSession(Base):
     counted_amount = Column(Numeric(12, 2), nullable=True)
     difference = Column(Numeric(12, 2), nullable=True)
     status = Column(String(20), nullable=False, default="aberta", index=True)
+
+
+class Unit(Base):
+    __tablename__ = "units"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(160), unique=True, nullable=False)
+    city = Column(String(120), nullable=False, default="")
+    address = Column(String(240), nullable=False, default="")
+    phone = Column(String(40), nullable=False, default="")
+    active = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class UserAccount(Base):
+    __tablename__ = "user_accounts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    unit_id = Column(Integer, nullable=True, index=True)
+    name = Column(String(160), nullable=False)
+    email = Column(String(200), unique=True, nullable=False, index=True)
+    role = Column(String(40), nullable=False, default="atendente")
+    active = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class UnitMenuPrice(Base):
+    __tablename__ = "unit_menu_prices"
+
+    id = Column(Integer, primary_key=True, index=True)
+    unit_id = Column(Integer, ForeignKey("units.id"), nullable=False, index=True)
+    menu_item_id = Column(Integer, ForeignKey("menu_items.id"), nullable=False, index=True)
+    price = Column(Numeric(10, 2), nullable=False)
+    active = Column(Boolean, nullable=False, default=True)

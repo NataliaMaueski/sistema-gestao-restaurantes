@@ -62,6 +62,10 @@ Depois, acesse:
 - `GET /api/reports/sales` — vendas por período, dia e forma de pagamento
 - `GET /api/reports/products`, `/tables` e `/waiters` — rankings gerenciais
 - `GET /api/reports/export.csv` — exportação das vendas para Excel
+- `GET/POST /api/units` — unidades da rede
+- `GET /api/units/dashboard` — painel central consolidado
+- `GET/POST /api/users` — usuários por unidade e administradores da rede
+- `PUT /api/units/{id}/menu/{item_id}` — preço do prato em cada unidade
 
 ## Testes
 
@@ -77,4 +81,4 @@ Copie `.env.example` para `.env` e ajuste os valores locais. Nunca envie senhas,
 
 ## Status
 
-Módulos 1 a 4 com interface visual ligada à API Python/FastAPI e ao banco de dados: operação do salão/cozinha, estoque com fichas técnicas e baixa automática, financeiro com contas e caixa, e relatórios de vendas por período, produto, mesa e atendente com exportação CSV. Ao abrir `frontend/index.html` sem o servidor, a tela entra em modo demonstração temporário.
+Módulos 1 a 5 com interface visual ligada à API Python/FastAPI e ao banco de dados: operação, estoque, financeiro, relatórios e rede multiunidade com seletor de loja, usuários por unidade, preços por loja e painel central consolidado. Ao abrir `frontend/index.html` sem o servidor, a tela entra em modo demonstração temporário.

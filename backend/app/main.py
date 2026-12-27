@@ -12,7 +12,7 @@ from sqlalchemy import func, inspect, text
 from sqlalchemy.orm import Session, joinedload
 
 from .database import Base, SessionLocal, engine, get_db
-from .models import CashSession, FinancialEntry, Ingredient, MenuItem, Order, OrderItem, RecipeItem, Reservation, RestaurantTable, StockMovement
+from .models import CashSession, FinancialEntry, Ingredient, MenuItem, Order, OrderItem, RecipeItem, Reservation, RestaurantTable, StockMovement, Unit, UnitMenuPrice, UserAccount
 from .schemas import (
     CashSessionClose,
     CashSessionOpen,
@@ -40,6 +40,12 @@ from .schemas import (
     TableCreate,
     TableOut,
     TableStatusUpdate,
+    UnitCreate,
+    UnitMenuPriceUpdate,
+    UnitOut,
+    UnitUpdate,
+    UserCreate,
+    UserOut,
 )
 from .seed import seed_database
 
@@ -49,12 +55,21 @@ FRONTEND_INDEX = Path(__file__).resolve().parents[2] / "frontend" / "index.html"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
-    columns = {column["name"] for column in inspect(engine).get_columns("order_items")}
-    if "stock_deducted" not in columns:
-        with engine.begin() as connection:
-            connection.execute(text(
-                "ALTER TABLE order_items ADD COLUMN stock_deducted BOOLEAN NOT NULL DEFAULT 0"
-            ))
+    migrations = {
+        "order_items": [("stock_deducted", "BOOLEAN NOT NULL DEFAULT 0")],
+        "restaurant_tables": [("unit_id", "INTEGER NOT NULL DEFAULT 1")],
+        "orders": [("unit_id", "INTEGER NOT NULL DEFAULT 1")],
+        "ingredients": [("unit_id", "INTEGER NOT NULL DEFAULT 1")],
+        "financial_entries": [("unit_id", "INTEGER NOT NULL DEFAULT 1")],
+        "cash_sessions": [("unit_id", "INTEGER NOT NULL DEFAULT 1")],
+    }
+    inspector = inspect(engine)
+    with engine.begin() as connection:
+        for table, columns in migrations.items():
+            existing = {column["name"] for column in inspector.get_columns(table)}
+            for column, definition in columns:
+                if column not in existing:
+                    connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {definition}"))
     with SessionLocal() as db:
         seed_database(db)
     yield
@@ -115,10 +130,17 @@ def apply_stock_delta(db: Session, item: OrderItem, quantity_delta: int, reason:
     if quantity_delta == 0:
         return
     recipe = db.query(RecipeItem).filter_by(menu_item_id=item.menu_item_id).all()
+    order = db.get(Order, item.order_id)
     for recipe_item in recipe:
-        ingredient = db.get(Ingredient, recipe_item.ingredient_id)
-        if not ingredient:
+        base_ingredient = db.get(Ingredient, recipe_item.ingredient_id)
+        if not base_ingredient:
             continue
+        ingredient = (
+            db.query(Ingredient)
+            .filter_by(unit_id=order.unit_id if order else 1, name=base_ingredient.name)
+            .first()
+            or base_ingredient
+        )
         movement_quantity = -(recipe_item.quantity * Decimal(quantity_delta))
         ingredient.current_stock += movement_quantity
         db.add(StockMovement(
@@ -152,33 +174,41 @@ def health() -> dict[str, str]:
 
 
 @app.get("/api/dashboard", tags=["Operação"])
-def dashboard(db: Session = Depends(get_db)):
+def dashboard(unit_id: int | None = None, db: Session = Depends(get_db)):
     today = datetime.now(timezone.utc).date()
-    sales = (
-        db.query(func.coalesce(func.sum(Order.total), 0))
-        .filter(Order.status == "fechada", func.date(Order.closed_at) == today)
-        .scalar()
+    sales_query = db.query(func.coalesce(func.sum(Order.total), 0)).filter(
+        Order.status == "fechada", func.date(Order.closed_at) == today
     )
+    tables_query = db.query(RestaurantTable)
+    kitchen_query = db.query(OrderItem).join(Order, OrderItem.order_id == Order.id).filter(
+        OrderItem.kitchen_status.in_(["novo", "preparando"])
+    )
+    if unit_id:
+        sales_query = sales_query.filter(Order.unit_id == unit_id)
+        tables_query = tables_query.filter(RestaurantTable.unit_id == unit_id)
+        kitchen_query = kitchen_query.filter(Order.unit_id == unit_id)
+    sales = sales_query.scalar()
     return {
-        "mesas_livres": db.query(RestaurantTable).filter_by(status="livre").count(),
-        "mesas_ocupadas": db.query(RestaurantTable)
-        .filter(RestaurantTable.status.in_(["ocupada", "conta"]))
-        .count(),
-        "pedidos_cozinha": db.query(OrderItem)
-        .filter(OrderItem.kitchen_status.in_(["novo", "preparando"]))
-        .count(),
+        "mesas_livres": tables_query.filter(RestaurantTable.status == "livre").count(),
+        "mesas_ocupadas": tables_query.filter(
+            RestaurantTable.status.in_(["ocupada", "conta"])
+        ).count(),
+        "pedidos_cozinha": kitchen_query.count(),
         "vendas_fechadas_hoje": Decimal(sales),
     }
 
 
 @app.get("/api/tables", response_model=list[TableOut], tags=["Mesas"])
-def list_tables(db: Session = Depends(get_db)):
-    return db.query(RestaurantTable).order_by(RestaurantTable.number).all()
+def list_tables(unit_id: int | None = None, db: Session = Depends(get_db)):
+    query = db.query(RestaurantTable)
+    if unit_id:
+        query = query.filter(RestaurantTable.unit_id == unit_id)
+    return query.order_by(RestaurantTable.unit_id, RestaurantTable.number).all()
 
 
 @app.post("/api/tables", response_model=TableOut, status_code=201, tags=["Mesas"])
 def create_table(payload: TableCreate, db: Session = Depends(get_db)):
-    if db.query(RestaurantTable).filter_by(number=payload.number).first():
+    if db.query(RestaurantTable).filter_by(unit_id=payload.unit_id, number=payload.number).first():
         raise HTTPException(status_code=409, detail="Já existe uma mesa com este número")
     table = RestaurantTable(**payload.model_dump())
     db.add(table)
@@ -199,11 +229,27 @@ def update_table_status(
 
 
 @app.get("/api/menu", response_model=list[MenuItemOut], tags=["Cardápio"])
-def list_menu(category: str | None = None, db: Session = Depends(get_db)):
+def list_menu(category: str | None = None, unit_id: int | None = None, db: Session = Depends(get_db)):
     query = db.query(MenuItem).filter_by(active=True)
     if category:
         query = query.filter(MenuItem.category == category)
-    return query.order_by(MenuItem.category, MenuItem.name).all()
+    items = query.order_by(MenuItem.category, MenuItem.name).all()
+    prices = {}
+    if unit_id:
+        prices = {
+            price.menu_item_id: price
+            for price in db.query(UnitMenuPrice).filter_by(unit_id=unit_id).all()
+        }
+    result = []
+    for item in items:
+        unit_price = prices.get(item.id)
+        if unit_price and not unit_price.active:
+            continue
+        data = MenuItemOut.model_validate(item)
+        if unit_price:
+            data.price = unit_price.price
+        result.append(data)
+    return result
 
 
 @app.post("/api/menu", response_model=MenuItemOut, status_code=201, tags=["Cardápio"])
@@ -216,13 +262,13 @@ def create_menu_item(payload: MenuItemCreate, db: Session = Depends(get_db)):
 
 
 @app.get("/api/reservations", response_model=list[ReservationOut], tags=["Reservas"])
-def list_reservations(db: Session = Depends(get_db)):
-    return (
-        db.query(Reservation)
-        .filter(Reservation.status == "confirmada")
-        .order_by(Reservation.reserved_at)
-        .all()
-    )
+def list_reservations(unit_id: int | None = None, db: Session = Depends(get_db)):
+    query = db.query(Reservation).join(
+        RestaurantTable, Reservation.table_id == RestaurantTable.id
+    ).filter(Reservation.status == "confirmada")
+    if unit_id:
+        query = query.filter(RestaurantTable.unit_id == unit_id)
+    return query.order_by(Reservation.reserved_at).all()
 
 
 @app.post(
@@ -250,7 +296,7 @@ def reservation_check_in(reservation_id: int, db: Session = Depends(get_db)):
     table.status = "ocupada"
     order = open_order_for_table(db, table.id)
     if not order:
-        order = Order(table_id=table.id)
+        order = Order(unit_id=table.unit_id, table_id=table.id)
         db.add(order)
     db.commit()
     db.refresh(order)
@@ -272,10 +318,12 @@ def cancel_reservation(reservation_id: int, db: Session = Depends(get_db)):
 
 
 @app.get("/api/orders", response_model=list[OrderOut], tags=["Comandas"])
-def list_orders(status: str | None = None, db: Session = Depends(get_db)):
+def list_orders(status: str | None = None, unit_id: int | None = None, db: Session = Depends(get_db)):
     query = db.query(Order).options(joinedload(Order.items))
     if status:
         query = query.filter(Order.status == status)
+    if unit_id:
+        query = query.filter(Order.unit_id == unit_id)
     return query.order_by(Order.opened_at.desc()).all()
 
 
@@ -285,7 +333,7 @@ def create_or_get_order(payload: OrderCreate, db: Session = Depends(get_db)):
     order = open_order_for_table(db, table.id)
     if order:
         return get_order_or_404(db, order.id)
-    order = Order(table_id=table.id, waiter=payload.waiter)
+    order = Order(unit_id=table.unit_id, table_id=table.id, waiter=payload.waiter)
     table.status = "ocupada"
     db.add(order)
     db.commit()
@@ -306,6 +354,12 @@ def add_order_item(order_id: int, payload: OrderItemCreate, db: Session = Depend
     menu_item = db.get(MenuItem, payload.menu_item_id)
     if not menu_item or not menu_item.active:
         raise HTTPException(status_code=404, detail="Item do cardápio não encontrado")
+    unit_price = (
+        db.query(UnitMenuPrice)
+        .filter_by(unit_id=order.unit_id, menu_item_id=menu_item.id, active=True)
+        .first()
+    )
+    effective_price = unit_price.price if unit_price else menu_item.price
     existing = next(
         (
             item
@@ -325,7 +379,7 @@ def add_order_item(order_id: int, payload: OrderItemCreate, db: Session = Depend
                 menu_item_id=menu_item.id,
                 quantity=payload.quantity,
                 note=payload.note,
-                unit_price=menu_item.price,
+                unit_price=effective_price,
             )
         )
     order.status = "aberta"
@@ -389,14 +443,16 @@ def send_order_to_kitchen(order_id: int, db: Session = Depends(get_db)):
 
 
 @app.get("/api/kitchen/tickets", tags=["Cozinha"])
-def kitchen_tickets(db: Session = Depends(get_db)):
-    items = (
+def kitchen_tickets(unit_id: int | None = None, db: Session = Depends(get_db)):
+    query = (
         db.query(OrderItem)
         .options(joinedload(OrderItem.menu_item), joinedload(OrderItem.order))
+        .join(Order, OrderItem.order_id == Order.id)
         .filter(OrderItem.kitchen_status.in_(["novo", "preparando", "pronto"]))
-        .order_by(OrderItem.sent_at)
-        .all()
     )
+    if unit_id:
+        query = query.filter(Order.unit_id == unit_id)
+    items = query.order_by(OrderItem.sent_at).all()
     tickets: dict[int, dict] = {}
     for item in items:
         ticket = tickets.setdefault(
@@ -404,6 +460,7 @@ def kitchen_tickets(db: Session = Depends(get_db)):
             {
                 "order_id": item.order_id,
                 "table_id": item.order.table_id,
+                "unit_id": item.order.unit_id,
                 "status": item.kitchen_status,
                 "sent_at": item.sent_at,
                 "items": [],
@@ -462,7 +519,7 @@ def close_order(order_id: int, payload: CloseOrder, db: Session = Depends(get_db
     order.table.status = "livre"
     if not db.query(FinancialEntry).filter_by(order_id=order.id).first():
         db.add(FinancialEntry(
-            entry_type="receita", category="Vendas",
+            unit_id=order.unit_id, entry_type="receita", category="Vendas",
             description=f"Comanda {order.id} · Mesa {order.table.number}",
             amount=order.total, due_date=order.closed_at, paid_at=order.closed_at,
             status="pago", payment_method=payload.payment_method, order_id=order.id,
@@ -472,8 +529,11 @@ def close_order(order_id: int, payload: CloseOrder, db: Session = Depends(get_db
 
 
 @app.get("/api/stock/dashboard", tags=["Estoque"])
-def stock_dashboard(db: Session = Depends(get_db)):
-    ingredients = db.query(Ingredient).filter_by(active=True).all()
+def stock_dashboard(unit_id: int | None = None, db: Session = Depends(get_db)):
+    query = db.query(Ingredient).filter_by(active=True)
+    if unit_id:
+        query = query.filter(Ingredient.unit_id == unit_id)
+    ingredients = query.all()
     today = datetime.now(timezone.utc).date()
     return {
         "insumos": len(ingredients),
@@ -481,17 +541,22 @@ def stock_dashboard(db: Session = Depends(get_db)):
         "valor_em_estoque": sum(
             (i.current_stock * i.cost_per_unit for i in ingredients), Decimal("0")
         ).quantize(Decimal("0.01")),
-        "movimentacoes_hoje": db.query(StockMovement)
-        .filter(func.date(StockMovement.created_at) == today)
-        .count(),
+        "movimentacoes_hoje": (
+            db.query(StockMovement)
+            .join(Ingredient, StockMovement.ingredient_id == Ingredient.id)
+            .filter(func.date(StockMovement.created_at) == today)
+            .filter(Ingredient.unit_id == unit_id if unit_id else True)
+            .count()
+        ),
     }
 
 
 @app.get("/api/ingredients", response_model=list[IngredientOut], tags=["Estoque"])
-def list_ingredients(low_stock: bool = False, db: Session = Depends(get_db)):
-    ingredients = (
-        db.query(Ingredient).filter_by(active=True).order_by(Ingredient.name).all()
-    )
+def list_ingredients(low_stock: bool = False, unit_id: int | None = None, db: Session = Depends(get_db)):
+    query = db.query(Ingredient).filter_by(active=True)
+    if unit_id:
+        query = query.filter(Ingredient.unit_id == unit_id)
+    ingredients = query.order_by(Ingredient.name).all()
     if low_stock:
         ingredients = [i for i in ingredients if i.current_stock <= i.min_stock]
     return [ingredient_out(i) for i in ingredients]
@@ -499,7 +564,7 @@ def list_ingredients(low_stock: bool = False, db: Session = Depends(get_db)):
 
 @app.post("/api/ingredients", response_model=IngredientOut, status_code=201, tags=["Estoque"])
 def create_ingredient(payload: IngredientCreate, db: Session = Depends(get_db)):
-    if db.query(Ingredient).filter_by(name=payload.name).first():
+    if db.query(Ingredient).filter_by(unit_id=payload.unit_id, name=payload.name).first():
         raise HTTPException(status_code=409, detail="Já existe um insumo com este nome")
     ingredient = Ingredient(**payload.model_dump())
     db.add(ingredient)
@@ -562,10 +627,12 @@ def create_stock_movement(
 
 
 @app.get("/api/stock/movements", response_model=list[StockMovementOut], tags=["Estoque"])
-def list_stock_movements(limit: int = 50, db: Session = Depends(get_db)):
+def list_stock_movements(limit: int = 50, unit_id: int | None = None, db: Session = Depends(get_db)):
+    query = db.query(StockMovement).join(Ingredient, StockMovement.ingredient_id == Ingredient.id)
+    if unit_id:
+        query = query.filter(Ingredient.unit_id == unit_id)
     return (
-        db.query(StockMovement)
-        .order_by(StockMovement.created_at.desc(), StockMovement.id.desc())
+        query.order_by(StockMovement.created_at.desc(), StockMovement.id.desc())
         .limit(min(max(limit, 1), 200))
         .all()
     )
@@ -598,9 +665,12 @@ def replace_recipe(
 
 
 @app.get("/api/finance/dashboard", tags=["Financeiro"])
-def finance_dashboard(db: Session = Depends(get_db)):
+def finance_dashboard(unit_id: int | None = None, db: Session = Depends(get_db)):
     now = datetime.now(timezone.utc)
-    entries = db.query(FinancialEntry).filter(FinancialEntry.status != "cancelado").all()
+    entries_query = db.query(FinancialEntry).filter(FinancialEntry.status != "cancelado")
+    if unit_id:
+        entries_query = entries_query.filter(FinancialEntry.unit_id == unit_id)
+    entries = entries_query.all()
 
     def total(entry_type: str, status: str, period: str | None = None) -> Decimal:
         value = Decimal("0")
@@ -652,9 +722,12 @@ def finance_dashboard(db: Session = Depends(get_db)):
 
 @app.get("/api/finance/entries", response_model=list[FinancialEntryOut], tags=["Financeiro"])
 def list_financial_entries(
-    entry_type: str | None = None, status: str | None = None, db: Session = Depends(get_db)
+    entry_type: str | None = None, status: str | None = None,
+    unit_id: int | None = None, db: Session = Depends(get_db)
 ):
     query = db.query(FinancialEntry)
+    if unit_id:
+        query = query.filter(FinancialEntry.unit_id == unit_id)
     if entry_type:
         query = query.filter(FinancialEntry.entry_type == entry_type)
     if status:
@@ -713,14 +786,12 @@ def cancel_financial_entry(entry_id: int, db: Session = Depends(get_db)):
 
 
 @app.get("/api/finance/cash-flow", tags=["Financeiro"])
-def cash_flow(days: int = 30, db: Session = Depends(get_db)):
+def cash_flow(days: int = 30, unit_id: int | None = None, db: Session = Depends(get_db)):
     now = datetime.now(timezone.utc)
-    entries = (
-        db.query(FinancialEntry)
-        .filter(FinancialEntry.status == "pendente")
-        .order_by(FinancialEntry.due_date)
-        .all()
-    )
+    entries_query = db.query(FinancialEntry).filter(FinancialEntry.status == "pendente")
+    if unit_id:
+        entries_query = entries_query.filter(FinancialEntry.unit_id == unit_id)
+    entries = entries_query.order_by(FinancialEntry.due_date).all()
     grouped: dict[str, dict] = {}
     for entry in entries:
         due = entry.due_date
@@ -741,10 +812,10 @@ def cash_flow(days: int = 30, db: Session = Depends(get_db)):
 
 
 @app.get("/api/finance/cash-session/current", response_model=CashSessionOut | None, tags=["Financeiro"])
-def current_cash_session(db: Session = Depends(get_db)):
+def current_cash_session(unit_id: int = 1, db: Session = Depends(get_db)):
     return (
         db.query(CashSession)
-        .filter_by(status="aberta")
+        .filter_by(status="aberta", unit_id=unit_id)
         .order_by(CashSession.opened_at.desc())
         .first()
     )
@@ -757,7 +828,7 @@ def current_cash_session(db: Session = Depends(get_db)):
     tags=["Financeiro"],
 )
 def open_cash_session(payload: CashSessionOpen, db: Session = Depends(get_db)):
-    if db.query(CashSession).filter_by(status="aberta").first():
+    if db.query(CashSession).filter_by(status="aberta", unit_id=payload.unit_id).first():
         raise HTTPException(status_code=409, detail="Já existe um caixa aberto")
     session = CashSession(**payload.model_dump())
     db.add(session)
@@ -772,7 +843,7 @@ def open_cash_session(payload: CashSessionOpen, db: Session = Depends(get_db)):
 def close_cash_session(payload: CashSessionClose, db: Session = Depends(get_db)):
     session = (
         db.query(CashSession)
-        .filter_by(status="aberta")
+        .filter_by(status="aberta", unit_id=payload.unit_id)
         .order_by(CashSession.opened_at.desc())
         .first()
     )
@@ -783,6 +854,7 @@ def close_cash_session(payload: CashSessionClose, db: Session = Depends(get_db))
         .filter(
             FinancialEntry.status == "pago",
             FinancialEntry.payment_method == "Dinheiro",
+            FinancialEntry.unit_id == session.unit_id,
             FinancialEntry.paid_at >= session.opened_at,
         )
         .all()
@@ -815,21 +887,22 @@ def report_period(start: date | None, end: date | None):
     )
 
 
-def closed_orders(db: Session, start: date | None, end: date | None):
+def closed_orders(db: Session, start: date | None, end: date | None, unit_id: int | None = None):
     start_at, end_at, start_date, end_date = report_period(start, end)
-    orders = (
+    query = (
         db.query(Order)
         .options(joinedload(Order.items).joinedload(OrderItem.menu_item), joinedload(Order.table))
         .filter(Order.status == "fechada", Order.closed_at >= start_at, Order.closed_at < end_at)
-        .order_by(Order.closed_at)
-        .all()
     )
+    if unit_id:
+        query = query.filter(Order.unit_id == unit_id)
+    orders = query.order_by(Order.closed_at).all()
     return orders, start_date, end_date
 
 
 @app.get("/api/reports/sales", tags=["Relatórios"])
-def sales_report(start: date | None = None, end: date | None = None, db: Session = Depends(get_db)):
-    orders, start_date, end_date = closed_orders(db, start, end)
+def sales_report(start: date | None = None, end: date | None = None, unit_id: int | None = None, db: Session = Depends(get_db)):
+    orders, start_date, end_date = closed_orders(db, start, end, unit_id)
     total = sum((order.total or Decimal("0") for order in orders), Decimal("0"))
     subtotal = sum((order.subtotal or Decimal("0") for order in orders), Decimal("0"))
     service_fees = sum((order.service_fee or Decimal("0") for order in orders), Decimal("0"))
@@ -865,8 +938,8 @@ def sales_report(start: date | None = None, end: date | None = None, db: Session
 
 
 @app.get("/api/reports/products", tags=["Relatórios"])
-def products_report(start: date | None = None, end: date | None = None, db: Session = Depends(get_db)):
-    orders, _, _ = closed_orders(db, start, end)
+def products_report(start: date | None = None, end: date | None = None, unit_id: int | None = None, db: Session = Depends(get_db)):
+    orders, _, _ = closed_orders(db, start, end, unit_id)
     products: dict[int, dict] = {}
     for order in orders:
         for item in order.items:
@@ -883,8 +956,8 @@ def products_report(start: date | None = None, end: date | None = None, db: Sess
 
 
 @app.get("/api/reports/tables", tags=["Relatórios"])
-def tables_report(start: date | None = None, end: date | None = None, db: Session = Depends(get_db)):
-    orders, _, _ = closed_orders(db, start, end)
+def tables_report(start: date | None = None, end: date | None = None, unit_id: int | None = None, db: Session = Depends(get_db)):
+    orders, _, _ = closed_orders(db, start, end, unit_id)
     tables: dict[int, dict] = {}
     for order in orders:
         table = tables.setdefault(order.table_id, {
@@ -899,8 +972,8 @@ def tables_report(start: date | None = None, end: date | None = None, db: Sessio
 
 
 @app.get("/api/reports/waiters", tags=["Relatórios"])
-def waiters_report(start: date | None = None, end: date | None = None, db: Session = Depends(get_db)):
-    orders, _, _ = closed_orders(db, start, end)
+def waiters_report(start: date | None = None, end: date | None = None, unit_id: int | None = None, db: Session = Depends(get_db)):
+    orders, _, _ = closed_orders(db, start, end, unit_id)
     waiters: dict[str, dict] = {}
     for order in orders:
         waiter = waiters.setdefault(order.waiter, {
@@ -915,8 +988,8 @@ def waiters_report(start: date | None = None, end: date | None = None, db: Sessi
 
 
 @app.get("/api/reports/export.csv", tags=["Relatórios"])
-def export_sales_csv(start: date | None = None, end: date | None = None, db: Session = Depends(get_db)):
-    orders, start_date, end_date = closed_orders(db, start, end)
+def export_sales_csv(start: date | None = None, end: date | None = None, unit_id: int | None = None, db: Session = Depends(get_db)):
+    orders, start_date, end_date = closed_orders(db, start, end, unit_id)
     output = io.StringIO()
     writer = csv.writer(output, delimiter=";")
     writer.writerow(["comanda", "data_fechamento", "mesa", "atendente", "pagamento", "subtotal", "taxa_servico", "total", "itens"])
@@ -938,3 +1011,148 @@ def export_sales_csv(start: date | None = None, end: date | None = None, db: Ses
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@app.get("/api/units", response_model=list[UnitOut], tags=["Rede"])
+def list_units(db: Session = Depends(get_db)):
+    return db.query(Unit).filter_by(active=True).order_by(Unit.id).all()
+
+
+@app.post("/api/units", response_model=UnitOut, status_code=201, tags=["Rede"])
+def create_unit(payload: UnitCreate, db: Session = Depends(get_db)):
+    if db.query(Unit).filter_by(name=payload.name).first():
+        raise HTTPException(status_code=409, detail="Já existe uma unidade com este nome")
+    unit = Unit(**payload.model_dump())
+    db.add(unit)
+    db.commit()
+    db.refresh(unit)
+    return unit
+
+
+@app.patch("/api/units/{unit_id}", response_model=UnitOut, tags=["Rede"])
+def update_unit(unit_id: int, payload: UnitUpdate, db: Session = Depends(get_db)):
+    unit = db.get(Unit, unit_id)
+    if not unit:
+        raise HTTPException(status_code=404, detail="Unidade não encontrada")
+    for field, value in payload.model_dump(exclude_unset=True).items():
+        setattr(unit, field, value)
+    db.commit()
+    db.refresh(unit)
+    return unit
+
+
+@app.get("/api/units/dashboard", tags=["Rede"])
+def network_dashboard(db: Session = Depends(get_db)):
+    today = datetime.now(timezone.utc).date()
+    units = db.query(Unit).filter_by(active=True).order_by(Unit.id).all()
+    result = []
+    for unit in units:
+        orders_today = db.query(Order).filter(
+            Order.unit_id == unit.id, Order.status == "fechada",
+            func.date(Order.closed_at) == today,
+        ).all()
+        open_orders = db.query(Order).filter(
+            Order.unit_id == unit.id, Order.status.in_(["aberta", "conta"])
+        ).count()
+        occupied = db.query(RestaurantTable).filter(
+            RestaurantTable.unit_id == unit.id,
+            RestaurantTable.status.in_(["ocupada", "conta"]),
+        ).count()
+        tables = db.query(RestaurantTable).filter_by(unit_id=unit.id).count()
+        low_stock = sum(
+            1 for ingredient in db.query(Ingredient).filter_by(unit_id=unit.id, active=True).all()
+            if ingredient.current_stock <= ingredient.min_stock
+        )
+        pending = db.query(FinancialEntry).filter_by(unit_id=unit.id, status="pendente").all()
+        result.append({
+            "unit_id": unit.id,
+            "name": unit.name,
+            "city": unit.city,
+            "sales_today": sum((o.total or Decimal("0") for o in orders_today), Decimal("0")).quantize(Decimal("0.01")),
+            "orders_today": len(orders_today),
+            "open_orders": open_orders,
+            "occupied_tables": occupied,
+            "tables": tables,
+            "low_stock": low_stock,
+            "a_receber": sum((e.amount for e in pending if e.entry_type == "receita"), Decimal("0")).quantize(Decimal("0.01")),
+            "a_pagar": sum((e.amount for e in pending if e.entry_type == "despesa"), Decimal("0")).quantize(Decimal("0.01")),
+            "users": db.query(UserAccount).filter_by(unit_id=unit.id, active=True).count(),
+        })
+    return {
+        "units": result,
+        "sales_today": sum((unit["sales_today"] for unit in result), Decimal("0")),
+        "open_orders": sum(unit["open_orders"] for unit in result),
+        "low_stock": sum(unit["low_stock"] for unit in result),
+    }
+
+
+@app.get("/api/users", response_model=list[UserOut], tags=["Rede"])
+def list_users(unit_id: int | None = None, db: Session = Depends(get_db)):
+    query = db.query(UserAccount).filter_by(active=True)
+    if unit_id is not None:
+        query = query.filter((UserAccount.unit_id == unit_id) | (UserAccount.unit_id.is_(None)))
+    return query.order_by(UserAccount.role, UserAccount.name).all()
+
+
+@app.post("/api/users", response_model=UserOut, status_code=201, tags=["Rede"])
+def create_user(payload: UserCreate, db: Session = Depends(get_db)):
+    if payload.unit_id and not db.get(Unit, payload.unit_id):
+        raise HTTPException(status_code=404, detail="Unidade não encontrada")
+    if db.query(UserAccount).filter_by(email=payload.email).first():
+        raise HTTPException(status_code=409, detail="Já existe um usuário com este e-mail")
+    user = UserAccount(**payload.model_dump())
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+@app.get("/api/units/{unit_id}/menu", tags=["Rede"])
+def unit_menu(unit_id: int, db: Session = Depends(get_db)):
+    if not db.get(Unit, unit_id):
+        raise HTTPException(status_code=404, detail="Unidade não encontrada")
+    prices = {
+        price.menu_item_id: price
+        for price in db.query(UnitMenuPrice).filter_by(unit_id=unit_id).all()
+    }
+    return [
+        {
+            "menu_item_id": item.id,
+            "name": item.name,
+            "category": item.category,
+            "base_price": item.price,
+            "unit_price": prices[item.id].price if item.id in prices else item.price,
+            "active": prices[item.id].active if item.id in prices else True,
+        }
+        for item in db.query(MenuItem).filter_by(active=True).order_by(MenuItem.category, MenuItem.name).all()
+    ]
+
+
+@app.put("/api/units/{unit_id}/menu/{menu_item_id}", tags=["Rede"])
+def update_unit_menu_price(
+    unit_id: int, menu_item_id: int, payload: UnitMenuPriceUpdate,
+    db: Session = Depends(get_db),
+):
+    if not db.get(Unit, unit_id):
+        raise HTTPException(status_code=404, detail="Unidade não encontrada")
+    if not db.get(MenuItem, menu_item_id):
+        raise HTTPException(status_code=404, detail="Item do cardápio não encontrado")
+    price = (
+        db.query(UnitMenuPrice)
+        .filter_by(unit_id=unit_id, menu_item_id=menu_item_id)
+        .first()
+    )
+    if price:
+        price.price = payload.price
+        price.active = payload.active
+    else:
+        price = UnitMenuPrice(
+            unit_id=unit_id, menu_item_id=menu_item_id,
+            price=payload.price, active=payload.active,
+        )
+        db.add(price)
+    db.commit()
+    return {
+        "unit_id": unit_id, "menu_item_id": menu_item_id,
+        "price": price.price, "active": price.active,
+    }

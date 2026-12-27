@@ -3,7 +3,7 @@ from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
-from .models import CashSession, FinancialEntry, Ingredient, MenuItem, Order, OrderItem, RecipeItem, Reservation, RestaurantTable, StockMovement
+from .models import CashSession, FinancialEntry, Ingredient, MenuItem, Order, OrderItem, RecipeItem, Reservation, RestaurantTable, StockMovement, Unit, UnitMenuPrice, UserAccount
 
 MENU = [
     ("Burrata com tomates confit", "Burrata cremosa, pesto de manjericão e torrada artesanal", "54.00", "Entradas"),
@@ -153,11 +153,98 @@ def seed_sales_history(db: Session) -> None:
     db.commit()
 
 
+def seed_units(db: Session) -> None:
+    centro = db.query(Unit).filter_by(name="Unidade Centro").first()
+    if not centro:
+        centro = Unit(name="Unidade Centro", city="São Paulo", address="Av. Paulista, 1000", phone="(11) 3000-1000")
+        db.add(centro); db.flush()
+    jardins = db.query(Unit).filter_by(name="Unidade Jardins").first()
+    if not jardins:
+        jardins = Unit(name="Unidade Jardins", city="São Paulo", address="Rua Oscar Freire, 500", phone="(11) 3000-2000")
+        db.add(jardins); db.flush()
+    db.commit()
+
+    if not db.query(RestaurantTable).filter_by(unit_id=jardins.id).first():
+        seats = [2, 4, 4, 6, 4, 8]
+        db.add_all([
+            RestaurantTable(unit_id=jardins.id, number=101+i, seats=seats[i])
+            for i in range(6)
+        ])
+        db.commit()
+
+    users = [
+        (None, "Administração da rede", "admin@sabor-e-gestao.local", "admin"),
+        (centro.id, "Ana Atendimento", "ana.centro@sabor-e-gestao.local", "atendente"),
+        (centro.id, "Bruno Atendimento", "bruno.centro@sabor-e-gestao.local", "atendente"),
+        (jardins.id, "Carla Gerente", "carla.jardins@sabor-e-gestao.local", "gerente"),
+        (jardins.id, "Diego Cozinha", "diego.jardins@sabor-e-gestao.local", "cozinha"),
+    ]
+    for unit_id, name, email, role in users:
+        if not db.query(UserAccount).filter_by(email=email).first():
+            db.add(UserAccount(unit_id=unit_id, name=name, email=email, role=role))
+    db.commit()
+
+    if not db.query(UnitMenuPrice).filter_by(unit_id=jardins.id).first():
+        for item in db.query(MenuItem).all():
+            factor = Decimal("1.10") if item.category == "Pratos principais" else Decimal("1.05")
+            price = (item.price * factor).quantize(Decimal("1"))
+            db.add(UnitMenuPrice(unit_id=jardins.id, menu_item_id=item.id, price=price))
+        db.commit()
+
+    if not db.query(Ingredient).filter_by(unit_id=jardins.id).first():
+        for ingredient in db.query(Ingredient).filter_by(unit_id=centro.id).all():
+            clone = Ingredient(
+                unit_id=jardins.id, name=ingredient.name, unit=ingredient.unit,
+                current_stock=(ingredient.current_stock * Decimal("0.6")).quantize(Decimal("0.001")),
+                min_stock=ingredient.min_stock, cost_per_unit=ingredient.cost_per_unit,
+            )
+            db.add(clone); db.flush()
+            db.add(StockMovement(
+                ingredient_id=clone.id, movement_type="entrada",
+                quantity=clone.current_stock, reason="Estoque inicial da Unidade Jardins",
+            ))
+        db.commit()
+
+    if not db.query(Order).filter_by(unit_id=jardins.id, status="fechada").first():
+        tables = db.query(RestaurantTable).filter_by(unit_id=jardins.id).order_by(RestaurantTable.number).all()
+        menu = db.query(MenuItem).order_by(MenuItem.id).all()
+        prices = {p.menu_item_id: p.price for p in db.query(UnitMenuPrice).filter_by(unit_id=jardins.id).all()}
+        today_start = datetime.combine(datetime.now(timezone.utc).date(), time.min, tzinfo=timezone.utc)
+        for index in range(6):
+            closed_at = today_start - timedelta(days=3-(index//2)) + timedelta(hours=13+(index%2)*6)
+            table = tables[index % len(tables)]
+            item = menu[(index*2+2) % len(menu)]
+            qty = 2
+            unit_price = prices.get(item.id, item.price)
+            subtotal = unit_price * qty
+            fee = (subtotal * Decimal("0.10")).quantize(Decimal("0.01"))
+            order = Order(
+                unit_id=jardins.id, table_id=table.id, waiter="Carla", status="fechada",
+                opened_at=closed_at-timedelta(hours=1), closed_at=closed_at,
+                payment_method="Pix" if index % 2 == 0 else "Cartão de crédito",
+                subtotal=subtotal, service_fee=fee, total=subtotal+fee,
+            )
+            db.add(order); db.flush()
+            db.add(OrderItem(
+                order_id=order.id, menu_item_id=item.id, quantity=qty, unit_price=unit_price,
+                kitchen_status="entregue", created_at=closed_at-timedelta(minutes=45),
+                sent_at=closed_at-timedelta(minutes=40), stock_deducted=True,
+            ))
+            db.add(FinancialEntry(
+                unit_id=jardins.id, entry_type="receita", category="Vendas",
+                description=f"Comanda {order.id} · Mesa {table.number}",
+                amount=order.total, due_date=closed_at, paid_at=closed_at,
+                status="pago", payment_method=order.payment_method, order_id=order.id,
+            ))
+        db.commit()
+
+
 def seed_database(db: Session) -> None:
     if db.query(RestaurantTable).first():
         seed_inventory(db)
         seed_finance(db)
         seed_sales_history(db)
+        seed_units(db)
         return
 
     seats = [2, 2, 4, 4, 4, 6, 2, 4, 6, 8, 4, 2]
@@ -239,3 +326,4 @@ def seed_database(db: Session) -> None:
     seed_inventory(db)
     seed_finance(db)
     seed_sales_history(db)
+    seed_units(db)

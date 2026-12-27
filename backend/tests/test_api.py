@@ -13,7 +13,7 @@ def test_health_and_seed_data():
         assert client.get("/health").json() == {"status": "ok"}
         tables = client.get("/api/tables").json()
         menu = client.get("/api/menu").json()
-        assert len(tables) == 12
+        assert len([t for t in tables if t["unit_id"] == 1]) == 12
         assert len(menu) == 12
         assert client.get("/api/dashboard").json()["mesas_ocupadas"] == 2
         home = client.get("/")
@@ -193,3 +193,43 @@ def test_sales_reports_and_csv_export():
         assert export.status_code == 200
         assert "comanda;data_fechamento;mesa" in export.text
         assert "attachment" in export.headers["content-disposition"]
+
+
+def test_multiunit_network():
+    with TestClient(app) as client:
+        units = client.get("/api/units").json()
+        assert len(units) >= 2
+        centro, jardins = units[0], units[1]
+
+        centro_tables = client.get("/api/tables", params={"unit_id": centro["id"]}).json()
+        jardins_tables = client.get("/api/tables", params={"unit_id": jardins["id"]}).json()
+        assert centro_tables and jardins_tables
+        assert all(t["unit_id"] == jardins["id"] for t in jardins_tables)
+
+        centro_menu = client.get("/api/menu", params={"unit_id": centro["id"]}).json()
+        jardins_menu = client.get("/api/menu", params={"unit_id": jardins["id"]}).json()
+        centro_risotto = next(i for i in centro_menu if i["name"] == "Risoto de cogumelos")
+        jardins_risotto = next(i for i in jardins_menu if i["name"] == "Risoto de cogumelos")
+        assert float(jardins_risotto["price"]) > float(centro_risotto["price"])
+
+        users = client.get("/api/users", params={"unit_id": jardins["id"]}).json()
+        assert any(u["role"] == "admin" for u in users)
+        assert any(u["unit_id"] == jardins["id"] for u in users)
+
+        network = client.get("/api/units/dashboard").json()
+        assert len(network["units"]) >= 2
+        assert network["units"][1]["tables"] == len(jardins_tables)
+
+        report = client.get("/api/reports/sales", params={"unit_id": jardins["id"]}).json()
+        assert report["orders"] >= 6
+
+        updated = client.put(
+            f"/api/units/{jardins['id']}/menu/{jardins_risotto['id']}",
+            json={"price": "99.00", "active": True},
+        )
+        assert updated.status_code == 200
+        refreshed = next(
+            i for i in client.get("/api/menu", params={"unit_id": jardins["id"]}).json()
+            if i["id"] == jardins_risotto["id"]
+        )
+        assert float(refreshed["price"]) == 99.0

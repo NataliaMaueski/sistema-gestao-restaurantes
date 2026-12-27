@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class TableCreate(BaseModel):
+    unit_id: int = 1
     number: int = Field(gt=0)
     seats: int = Field(default=4, gt=0, le=30)
 
@@ -17,6 +18,7 @@ class TableStatusUpdate(BaseModel):
 class TableOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
+    unit_id: int
     number: int
     seats: int
     status: str
@@ -77,6 +79,7 @@ class OrderItemOut(BaseModel):
 class OrderOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
+    unit_id: int
     table_id: int
     waiter: str
     status: str
@@ -99,6 +102,7 @@ class CloseOrder(BaseModel):
 
 
 class IngredientCreate(BaseModel):
+    unit_id: int = 1
     name: str = Field(min_length=2, max_length=160)
     unit: Literal["kg", "g", "L", "ml", "un", "cx", "pct"] = "un"
     current_stock: Decimal = Field(default=Decimal("0"), ge=0)
@@ -157,6 +161,7 @@ class RecipeItemOut(BaseModel):
 
 
 class FinancialEntryCreate(BaseModel):
+    unit_id: int = 1
     entry_type: Literal["receita", "despesa"]
     category: str = Field(default="Outros", min_length=2, max_length=100)
     description: str = Field(min_length=2, max_length=240)
@@ -169,6 +174,7 @@ class FinancialEntryCreate(BaseModel):
 class FinancialEntryOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
+    unit_id: int
     entry_type: str
     category: str
     description: str
@@ -187,11 +193,13 @@ class SettleEntry(BaseModel):
 
 
 class CashSessionOpen(BaseModel):
+    unit_id: int = 1
     opened_by: str = "Equipe do caixa"
     opening_amount: Decimal = Field(default=Decimal("0"), ge=0)
 
 
 class CashSessionClose(BaseModel):
+    unit_id: int = 1
     closed_by: str = "Equipe do caixa"
     counted_amount: Decimal = Field(ge=0)
 
@@ -199,6 +207,7 @@ class CashSessionClose(BaseModel):
 class CashSessionOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
+    unit_id: int
     opened_by: str
     opened_at: datetime
     opening_amount: Decimal
@@ -208,3 +217,42 @@ class CashSessionOut(BaseModel):
     counted_amount: Decimal | None
     difference: Decimal | None
     status: str
+
+
+class UnitCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=160)
+    city: str = ""
+    address: str = ""
+    phone: str = ""
+
+
+class UnitUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=160)
+    city: str | None = None
+    address: str | None = None
+    phone: str | None = None
+    active: bool | None = None
+
+
+class UnitOut(UnitCreate):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    active: bool
+
+
+class UserCreate(BaseModel):
+    unit_id: int | None = None
+    name: str = Field(min_length=2, max_length=160)
+    email: str = Field(min_length=5, max_length=200)
+    role: Literal["admin", "gerente", "atendente", "cozinha", "caixa"] = "atendente"
+
+
+class UserOut(UserCreate):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    active: bool
+
+
+class UnitMenuPriceUpdate(BaseModel):
+    price: Decimal = Field(gt=0)
+    active: bool = True
