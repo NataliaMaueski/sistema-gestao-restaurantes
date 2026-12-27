@@ -73,6 +73,7 @@ Depois, acesse:
 - `GET /api/audit` — auditoria de logins, bloqueios e alterações
 - `GET /api/public/menu?unit_id=1` — cardápio virtual público, bilíngue e acessível
 - `/cardapio?unit=1` — página do cliente para QR Code, com áudio em português/inglês
+- `GET /api/public/tables/{id}/qr.svg` — QR Code individual da mesa
 
 ## Testes
 

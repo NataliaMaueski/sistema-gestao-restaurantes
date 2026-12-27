@@ -333,3 +333,15 @@ def test_public_bilingual_menu_without_login():
 
         # O cardápio é público, mas a operação interna continua protegida.
         assert client.get("/api/dashboard").status_code == 401
+
+
+def test_table_qr_code_points_to_accessible_menu():
+    with TestClient(app) as client:
+        login(client)
+        table = client.get("/api/tables", params={"unit_id": 1}).json()[0]
+    with TestClient(app) as client:
+        qr = client.get(f"/api/public/tables/{table['id']}/qr.svg")
+        assert qr.status_code == 200
+        assert qr.headers["content-type"].startswith("image/svg+xml")
+        assert f"/cardapio?unit=1&table={table['number']}" in qr.headers["x-menu-url"]
+        assert b"<svg" in qr.content

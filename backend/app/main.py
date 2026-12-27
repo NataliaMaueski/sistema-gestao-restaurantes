@@ -9,7 +9,7 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response as FastAPIResponse
 from sqlalchemy import func, inspect, text
 from sqlalchemy.orm import Session, joinedload
 
@@ -1491,3 +1491,28 @@ def public_menu(unit_id: int | None = None, db: Session = Depends(get_db)):
             for item in items
         ],
     }
+
+
+@app.get("/api/public/tables/{table_id}/qr.svg", tags=["Cardápio virtual"])
+def table_qr_code(table_id: int, request: Request, db: Session = Depends(get_db)):
+    table = db.get(RestaurantTable, table_id)
+    if not table:
+        raise HTTPException(status_code=404, detail="Mesa não encontrada")
+    try:
+        import segno
+    except ImportError as exc:
+        raise HTTPException(status_code=503, detail="Gerador de QR Code não instalado") from exc
+    menu_url = (
+        f"{str(request.base_url).rstrip('/')}/cardapio"
+        f"?unit={table.unit_id}&table={table.number}"
+    )
+    output = io.BytesIO()
+    segno.make(menu_url, error="m").save(output, kind="svg", scale=10, border=2)
+    return FastAPIResponse(
+        content=output.getvalue(),
+        media_type="image/svg+xml",
+        headers={
+            "Content-Disposition": f'inline; filename="qr-mesa-{table.number}.svg"',
+            "X-Menu-URL": menu_url,
+        },
+    )

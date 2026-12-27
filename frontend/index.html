@@ -105,6 +105,10 @@
     .public-item h3{margin:0 0 6px}.public-item p{margin:0;color:var(--muted)}
     .public-price{font-weight:800;white-space:nowrap}.public-item .actions{margin-top:12px}
     .skip-link{position:absolute;left:-9999px}.skip-link:focus{left:16px;top:16px;background:white;padding:10px;z-index:100}
+
+    .qr-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:16px;margin-top:16px}
+    .qr-card{border:1px solid var(--border);border-radius:18px;padding:18px;text-align:center;background:white}
+    .qr-card img{width:150px;height:150px}.qr-card h3{margin:10px 0 4px}.qr-card p{margin:0;color:var(--muted);font-size:.9rem}
   </style>
 </head>
 <body>
@@ -237,6 +241,10 @@
         <input id="menuSearch" placeholder="Buscar no cardápio..." />
         <div class="categories" id="menuCategories"></div>
         <div class="menu" id="fullMenu"></div>
+        <h2 style="margin-top:28px">QR Codes das mesas</h2>
+        <p class="hint">Cada QR Code abre o cardápio virtual acessível já identificado com a unidade e a mesa. Imprima e coloque um em cada mesa.</p>
+        <button class="btn" type="button" onclick="printQrCodes()">🖨 Imprimir folha de QR Codes</button>
+        <div class="qr-grid" id="qrGrid"></div>
       </div>
     </section>
     <section id="view-estoque" class="view hidden">
@@ -744,7 +752,7 @@ function renderFullMenu(){
   $('#fullMenu').innerHTML=filtered.length ? filtered.map(menuCard).join('') : '<div class="empty">Nenhum item encontrado.</div>';
 }
 
-function render(){ const link=$('#publicMenuLink'); if(link) link.textContent=publicMenuUrl(); renderStats(); renderTables(); renderDetail(); renderReservations(); renderKitchen(); renderFullMenu(); renderStock(); renderFinance(); renderReports(); renderNetwork(); }
+function render(){ const link=$('#publicMenuLink'); if(link) link.textContent=publicMenuUrl(); renderStats(); renderTables(); renderDetail(); renderReservations(); renderKitchen(); renderFullMenu(); renderQrCodes(); renderStock(); renderFinance(); renderReports(); renderNetwork(); }
 function selectTable(id){ state.selectedTable=id; render(); }
 function setCategory(cat){ state.category=cat; render(); }
 
@@ -1354,6 +1362,48 @@ async function resetUserPassword(userId, name){
 
 
 
+
+function renderQrCodes(){
+  const grid=$('#qrGrid');
+  if(!grid) return;
+  grid.innerHTML=(state.tables || []).map(table=>`
+    <article class="qr-card">
+      <img src="/api/public/tables/${table.id}/qr.svg" alt="QR Code do cardápio da mesa ${table.number}" loading="lazy">
+      <h3>Mesa ${table.number}</h3>
+      <p>Cardápio virtual<br>Português · English · Áudio</p>
+      <div class="actions" style="justify-content:center;margin-top:12px">
+        <a class="btn small secondary" href="/api/public/tables/${table.id}/qr.svg" download="qr-mesa-${table.number}.svg">Baixar</a>
+      </div>
+    </article>`).join('') || '<div class="empty">Nenhuma mesa cadastrada nesta unidade.</div>';
+}
+
+function printQrCodes(){
+  const unit=(state.units || []).find(u=>u.id===selectedUnit);
+  const cards=(state.tables || []).map(table=>`
+    <section class="card">
+      <div class="brand">Sabor &amp; Gestão</div>
+      <div class="unit">${unit?.name || ''}</div>
+      <img src="${location.origin}/api/public/tables/${table.id}/qr.svg" alt="QR Code da mesa ${table.number}">
+      <h1>Mesa ${table.number}</h1>
+      <p>Aponte a câmera para ver o cardápio</p>
+      <p class="access">Português · English · Áudio acessível</p>
+    </section>`).join('');
+  const printWindow=window.open('','_blank');
+  if(!printWindow){ toast('Permita pop-ups para imprimir os QR Codes.'); return; }
+  printWindow.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
+    <title>QR Codes das mesas</title><style>
+    body{font-family:Arial,sans-serif;margin:24px;color:#173d2b}
+    .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+    .card{border:2px solid #173d2b;border-radius:20px;padding:20px;text-align:center;break-inside:avoid}
+    .brand{font-weight:800;font-size:20px}.unit{color:#555;margin:4px 0 12px}
+    img{width:190px;height:190px}h1{margin:10px 0 4px}p{margin:4px}.access{font-weight:700}
+    @media print{body{margin:10mm}.grid{gap:12px}}
+    </style></head><body><main class="grid">${cards}</main>
+    <script>window.onload=()=>window.print()<\/script></body></html>`);
+  printWindow.document.close();
+}
+
+
 let publicLang = new URLSearchParams(location.search).get('lang') === 'en' ? 'en' : 'pt';
 let publicAudioEnabled = false;
 let publicMenuData = {unit:null, items:[]};
@@ -1431,7 +1481,7 @@ function renderPublicMenu(){
   document.documentElement.lang = publicLang === 'en' ? 'en' : 'pt-BR';
   $('#publicMenuTitle').textContent = publicText('Cardápio virtual','Virtual menu');
   $('#publicMenuSubtitle').textContent = publicMenuData.unit
-    ? `Sabor & Gestão · ${publicMenuData.unit.name} · ${publicMenuData.unit.address || ''}`
+    ? `Sabor & Gestão · ${publicMenuData.unit.name}${new URLSearchParams(location.search).get('table') ? ` · ${publicText('Mesa','Table')} ${new URLSearchParams(location.search).get('table')}` : ''} · ${publicMenuData.unit.address || ''}`
     : 'Sabor & Gestão';
   $('#audioReadAll').textContent = publicText('▶ Ouvir cardápio completo','▶ Listen to the full menu');
   $('#audioStop').textContent = publicText('⏹ Parar áudio','⏹ Stop audio');
