@@ -40,4 +40,4 @@ Copie `.env.example` para `.env` e ajuste os valores locais. Nunca envie senhas,
 
 ## Status
 
-Estrutura inicial criada. O próximo passo é o protótipo do Módulo 1 — Operação.
+Protótipo clicável do Módulo 1 — Operação disponível em `frontend/index.html`, com mapa do salão, comandas, reservas, tela da cozinha, impressão e fechamento de conta usando dados de demonstração.

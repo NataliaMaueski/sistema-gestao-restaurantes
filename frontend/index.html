@@ -1,0 +1,484 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sabor & Gestão — Protótipo do Módulo 1</title>
+  <style>
+    :root{
+      --bg:#f6f1ea; --panel:#fffdf9; --ink:#241a12; --muted:#7a6a5c;
+      --brand:#7c2d12; --brand2:#c2410c; --gold:#d97706;
+      --green:#15803d; --green-bg:#dcfce7; --amber:#b45309; --amber-bg:#fef3c7;
+      --red:#b91c1c; --red-bg:#fee2e2; --blue:#1d4ed8; --blue-bg:#dbeafe;
+      --line:#eadfd2; --shadow:0 18px 45px rgba(60,35,15,.13); --radius:20px;
+    }
+    *{box-sizing:border-box}
+    body{margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;background:radial-gradient(circle at top left,#fff7ed,transparent 34rem),var(--bg);color:var(--ink)}
+    button,input,select,textarea{font:inherit}
+    button{cursor:pointer}
+    .app{max-width:1440px;margin:0 auto;padding:22px}
+    header{display:flex;justify-content:space-between;gap:18px;align-items:center;margin-bottom:18px}
+    .brand{display:flex;gap:14px;align-items:center}
+    .logo{width:58px;height:58px;border-radius:18px;display:grid;place-items:center;background:linear-gradient(145deg,var(--brand),var(--brand2));color:white;font-size:30px;box-shadow:var(--shadow)}
+    h1{margin:0;font-size:clamp(28px,4vw,44px);letter-spacing:-.04em}
+    .subtitle{color:var(--muted);margin-top:3px}
+    .header-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+    .pill{background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:10px 14px;font-weight:700}
+    .demo{background:#431407;color:#ffedd5;border-radius:999px;padding:10px 14px;font-weight:800}
+    .btn{border:0;border-radius:14px;padding:12px 16px;font-weight:800;background:var(--brand);color:white;box-shadow:0 10px 24px rgba(124,45,18,.22)}
+    .btn:hover{background:var(--brand2)}
+    .btn.secondary{background:white;color:var(--ink);border:1px solid var(--line);box-shadow:none}
+    .btn.ghost{background:transparent;color:var(--brand);box-shadow:none;border:1px solid #fed7aa}
+    .btn.small{padding:8px 11px;border-radius:11px;font-size:14px}
+    .btn:disabled{opacity:.45;cursor:not-allowed}
+    .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:18px 0}
+    .stat{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:18px;box-shadow:0 8px 28px rgba(60,35,15,.06)}
+    .stat span{color:var(--muted);font-weight:700;font-size:13px;text-transform:uppercase;letter-spacing:.06em}
+    .stat strong{display:block;font-size:34px;margin-top:6px;letter-spacing:-.04em}
+    .tabs{display:flex;gap:10px;flex-wrap:wrap;margin:8px 0 18px}
+    .tab{border:1px solid var(--line);background:rgba(255,253,249,.8);padding:12px 18px;border-radius:999px;font-weight:900;color:var(--muted)}
+    .tab.active{background:var(--ink);color:white;border-color:var(--ink)}
+    .layout{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(360px,.9fr);gap:18px;align-items:start}
+    .card{background:var(--panel);border:1px solid var(--line);border-radius:26px;padding:20px;box-shadow:var(--shadow)}
+    .card h2{margin:0 0 6px;font-size:24px;letter-spacing:-.03em}
+    .hint{color:var(--muted);margin:0 0 16px;line-height:1.45}
+    .legend{display:flex;gap:14px;flex-wrap:wrap;color:var(--muted);font-size:14px;font-weight:700;margin-bottom:16px}
+    .dot{width:11px;height:11px;border-radius:50%;display:inline-block;margin-right:6px}
+    .tables{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+    .table{border:2px solid var(--line);background:white;border-radius:22px;padding:16px;text-align:left;min-height:138px;transition:.18s;position:relative}
+    .table:hover{transform:translateY(-2px);box-shadow:0 14px 30px rgba(60,35,15,.12)}
+    .table.selected{border-color:var(--brand2);outline:4px solid #ffedd5}
+    .table .num{font-size:30px;font-weight:950;letter-spacing:-.04em}
+    .table .meta{color:var(--muted);font-size:14px;line-height:1.45;margin-top:6px}
+    .status{display:inline-flex;border-radius:999px;padding:5px 9px;font-size:12px;font-weight:950;text-transform:uppercase;letter-spacing:.04em}
+    .livre{background:var(--green-bg);color:var(--green)} .ocupada{background:var(--red-bg);color:var(--red)}
+    .reservada{background:var(--amber-bg);color:var(--amber)} .conta{background:var(--blue-bg);color:var(--blue)}
+    .detail-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
+    .total{font-size:32px;font-weight:950;letter-spacing:-.04em}
+    .items{margin:16px 0;border-top:1px dashed var(--line)}
+    .item{display:grid;grid-template-columns:1fr auto;gap:12px;padding:13px 0;border-bottom:1px dashed var(--line)}
+    .item small{color:var(--muted);display:block;margin-top:3px}
+    .qty{display:flex;align-items:center;gap:8px;margin-top:8px}
+    .qty button{width:30px;height:30px;border-radius:50%;border:1px solid var(--line);background:white;font-weight:950}
+    .empty{border:2px dashed var(--line);border-radius:18px;padding:24px;text-align:center;color:var(--muted)}
+    .categories{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
+    .cat{border:1px solid var(--line);background:white;border-radius:999px;padding:8px 12px;font-weight:850;color:var(--muted)}
+    .cat.active{background:#ffedd5;color:var(--brand);border-color:#fdba74}
+    .menu{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
+    .dish{border:1px solid var(--line);background:white;border-radius:18px;padding:15px;text-align:left}
+    .dish:hover{border-color:#fdba74;box-shadow:0 12px 26px rgba(60,35,15,.1)}
+    .dish strong{display:block;margin-bottom:5px}
+    .dish span{color:var(--muted);font-size:14px;line-height:1.4;display:block;min-height:40px}
+    .dish b{color:var(--brand);font-size:18px}
+    .actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}
+    .actions .wide{grid-column:1/-1}
+    label{font-weight:850;font-size:14px;display:block;margin:12px 0 6px}
+    input,select,textarea{width:100%;border:1px solid var(--line);border-radius:14px;padding:12px 13px;background:white;color:var(--ink)}
+    textarea{resize:vertical;min-height:72px}
+    .grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+    .reservation,.ticket{border:1px solid var(--line);background:white;border-radius:18px;padding:15px;margin-bottom:12px}
+    .reservation-head,.ticket-head{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
+    .muted{color:var(--muted)} .small{font-size:14px}
+    .kitchen{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+    .column{background:rgba(255,253,249,.72);border:1px solid var(--line);border-radius:24px;padding:16px;min-height:420px}
+    .column h3{margin:2px 0 14px}
+    .ticket ul{margin:10px 0;padding-left:20px;line-height:1.55}
+    .hidden{display:none!important}
+    .toast{position:fixed;right:22px;bottom:22px;background:#1c1917;color:white;border-radius:16px;padding:15px 18px;font-weight:800;box-shadow:var(--shadow);opacity:0;transform:translateY(12px);pointer-events:none;transition:.25s;z-index:20;max-width:min(420px,calc(100vw - 44px))}
+    .toast.show{opacity:1;transform:none}
+    dialog{border:0;border-radius:26px;padding:0;max-width:520px;width:calc(100% - 32px);box-shadow:var(--shadow)}
+    dialog::backdrop{background:rgba(28,25,23,.55);backdrop-filter:blur(3px)}
+    .modal{padding:24px}.modal h2{margin-top:0}
+    .receipt{display:none}
+    footer{color:var(--muted);text-align:center;padding:26px 10px 8px}
+    @media(max-width:1050px){.layout{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,1fr)}.kitchen{grid-template-columns:1fr}}
+    @media(max-width:680px){.app{padding:14px}header{align-items:flex-start;flex-direction:column}.header-actions{justify-content:flex-start}.tables{grid-template-columns:repeat(2,1fr)}.menu,.grid2{grid-template-columns:1fr}.stats{grid-template-columns:1fr 1fr}.stat strong{font-size:27px}}
+    @media print{body>*{display:none}.receipt{display:block;font-family:ui-monospace,monospace;color:#000;padding:20px}.receipt h2{text-align:center}.receipt .row{display:flex;justify-content:space-between;border-bottom:1px dashed #999;padding:7px 0}}
+  </style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand">
+      <div class="logo" aria-hidden="true">🍽️</div>
+      <div>
+        <h1>Sabor & Gestão</h1>
+        <div class="subtitle">Unidade Centro · Módulo 1 — Operação</div>
+      </div>
+    </div>
+    <div class="header-actions">
+      <span class="demo">Protótipo clicável</span>
+      <span class="pill">👤 Equipe do salão</span>
+      <button class="btn secondary" id="resetDemo">Reiniciar demonstração</button>
+    </div>
+  </header>
+
+  <section class="stats" aria-label="Resumo da operação">
+    <div class="stat"><span>Mesas livres</span><strong id="statFree">0</strong></div>
+    <div class="stat"><span>Mesas ocupadas</span><strong id="statBusy">0</strong></div>
+    <div class="stat"><span>Pedidos na cozinha</span><strong id="statKitchen">0</strong></div>
+    <div class="stat"><span>Vendas fechadas hoje</span><strong id="statSales">R$ 0,00</strong></div>
+  </section>
+
+  <nav class="tabs" aria-label="Áreas do sistema">
+    <button class="tab active" data-view="salao">🪑 Salão e comandas</button>
+    <button class="tab" data-view="reservas">📅 Reservas</button>
+    <button class="tab" data-view="cozinha">👩‍🍳 Cozinha</button>
+    <button class="tab" data-view="cardapio">📖 Cardápio</button>
+  </nav>
+
+  <main>
+    <section id="view-salao" class="view layout">
+      <div class="card">
+        <h2>Mapa do salão</h2>
+        <p class="hint">Toque em uma mesa para abrir a comanda, lançar itens e enviar o pedido para a cozinha.</p>
+        <div class="legend">
+          <span><i class="dot" style="background:var(--green)"></i>Livre</span>
+          <span><i class="dot" style="background:var(--red)"></i>Ocupada</span>
+          <span><i class="dot" style="background:var(--gold)"></i>Reservada</span>
+          <span><i class="dot" style="background:var(--blue)"></i>Conta pedida</span>
+        </div>
+        <div class="tables" id="tables"></div>
+      </div>
+
+      <aside class="card" id="detail"></aside>
+    </section>
+
+    <section id="view-reservas" class="view layout hidden">
+      <div class="card">
+        <h2>Reservas de hoje</h2>
+        <p class="hint">Confirme a chegada para transformar a reserva em atendimento no salão.</p>
+        <div id="reservations"></div>
+      </div>
+      <aside class="card">
+        <h2>Nova reserva</h2>
+        <p class="hint">Cadastre uma reserva e veja a mesa mudar de status no mapa.</p>
+        <form id="reservationForm">
+          <label for="resName">Nome do cliente</label>
+          <input id="resName" required placeholder="Ex.: Mariana Costa" />
+          <div class="grid2">
+            <div><label for="resTable">Mesa</label><select id="resTable" required></select></div>
+            <div><label for="resPeople">Pessoas</label><input id="resPeople" type="number" min="1" max="20" value="2" required /></div>
+          </div>
+          <label for="resTime">Horário</label>
+          <input id="resTime" type="time" value="20:00" required />
+          <label for="resNotes">Observação</label>
+          <textarea id="resNotes" placeholder="Aniversário, cadeira de bebê, mesa perto da janela..."></textarea>
+          <button class="btn wide" style="width:100%;margin-top:16px" type="submit">Salvar reserva</button>
+        </form>
+      </aside>
+    </section>
+
+    <section id="view-cozinha" class="view hidden">
+      <div class="card" style="margin-bottom:16px">
+        <h2>Tela de produção da cozinha</h2>
+        <p class="hint">Os pedidos enviados pelo salão aparecem aqui. Avance o status até ficar pronto para servir.</p>
+      </div>
+      <div class="kitchen">
+        <div class="column"><h3>🆕 Novos</h3><div id="kitchen-new"></div></div>
+        <div class="column"><h3>🔥 Preparando</h3><div id="kitchen-preparing"></div></div>
+        <div class="column"><h3>✅ Prontos</h3><div id="kitchen-ready"></div></div>
+      </div>
+    </section>
+
+    <section id="view-cardapio" class="view hidden">
+      <div class="card">
+        <h2>Cardápio da unidade</h2>
+        <p class="hint">Selecione uma mesa no salão e toque em um item para lançar na comanda. Aqui você também pode pesquisar pratos e bebidas.</p>
+        <input id="menuSearch" placeholder="Buscar no cardápio..." />
+        <div class="categories" id="menuCategories"></div>
+        <div class="menu" id="fullMenu"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer>Dados fictícios para demonstração. Na versão real, salão, cozinha e caixa trabalham sincronizados.</footer>
+</div>
+
+<dialog id="closeDialog">
+  <div class="modal">
+    <h2>Fechar conta</h2>
+    <p class="muted" id="closeSummary"></p>
+    <label for="paymentMethod">Forma de pagamento</label>
+    <select id="paymentMethod">
+      <option>Pix</option><option>Cartão de crédito</option><option>Cartão de débito</option><option>Dinheiro</option>
+    </select>
+    <label for="serviceFee">Taxa de serviço</label>
+    <select id="serviceFee"><option value="0.10">10% incluída</option><option value="0">Sem taxa</option></select>
+    <div class="actions">
+      <button class="btn secondary" id="cancelClose">Voltar</button>
+      <button class="btn" id="confirmClose">Confirmar fechamento</button>
+    </div>
+  </div>
+</dialog>
+
+<div class="toast" id="toast" role="status"></div>
+<section class="receipt" id="receipt"></section>
+
+<script>
+const money = value => value.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+const menuItems = [
+  {id:1,name:'Burrata com tomates confit',desc:'Burrata cremosa, pesto de manjericão e torrada artesanal',price:54,cat:'Entradas'},
+  {id:2,name:'Carpaccio de filé',desc:'Lâminas de filé, alcaparras, parmesão e rúcula',price:62,cat:'Entradas'},
+  {id:3,name:'Risoto de cogumelos',desc:'Arroz arbóreo, cogumelos frescos, parmesão e azeite trufado',price:86,cat:'Pratos principais'},
+  {id:4,name:'Salmão grelhado',desc:'Salmão, legumes da estação e manteiga de ervas',price:98,cat:'Pratos principais'},
+  {id:5,name:'Filé ao molho de vinho',desc:'Filé mignon, purê rústico e molho de vinho tinto',price:112,cat:'Pratos principais'},
+  {id:6,name:'Massa fresca da casa',desc:'Tagliatelle artesanal com molho de tomate e burrata',price:74,cat:'Pratos principais'},
+  {id:7,name:'Petit gâteau',desc:'Bolo quente de chocolate com sorvete de baunilha',price:38,cat:'Sobremesas'},
+  {id:8,name:'Cheesecake de frutas vermelhas',desc:'Base crocante, creme leve e calda artesanal',price:36,cat:'Sobremesas'},
+  {id:9,name:'Suco natural',desc:'Laranja, maracujá ou abacaxi com hortelã',price:18,cat:'Bebidas'},
+  {id:10,name:'Água mineral',desc:'Com ou sem gás, 500 ml',price:9,cat:'Bebidas'},
+  {id:11,name:'Refrigerante lata',desc:'350 ml, servido gelado',price:10,cat:'Bebidas'},
+  {id:12,name:'Café espresso',desc:'Blend especial da casa',price:12,cat:'Bebidas'}
+];
+
+function seedState(){
+  return {
+    selectedTable: 4,
+    category: 'Todos',
+    sales: 1284.50,
+    tables: Array.from({length:12},(_,i)=>({
+      id:i+1,
+      seats:[2,2,4,4,4,6,2,4,6,8,4,2][i],
+      status:'livre', customer:'', waiter:'', openedAt:'', items:[]
+    })),
+    reservations:[
+      {id:1,name:'Mariana Costa',table:7,people:2,time:'19:30',notes:'Mesa perto da janela',status:'confirmada'},
+      {id:2,name:'Família Almeida',table:10,people:7,time:'20:00',notes:'Aniversário',status:'confirmada'}
+    ],
+    tickets:[]
+  };
+}
+
+let state = seedState();
+state.tables[3] = {...state.tables[3],status:'ocupada',customer:'Cliente da mesa 4',waiter:'Ana',openedAt:'19:12',items:[
+  {menuId:3,qty:1,note:'Sem parmesão',sent:true},
+  {menuId:9,qty:2,note:'',sent:true}
+]};
+state.tables[5] = {...state.tables[5],status:'conta',customer:'Cliente da mesa 6',waiter:'Bruno',openedAt:'18:40',items:[
+  {menuId:5,qty:2,note:'Ao ponto',sent:true},{menuId:7,qty:1,note:'',sent:true}
+]};
+state.tables[6].status='reservada';
+state.tables[9].status='reservada';
+state.tickets = [{id:101,table:4,status:'preparing',createdAt:'19:16',items:[{name:'Risoto de cogumelos',qty:1,note:'Sem parmesão'}]}];
+
+const $ = selector => document.querySelector(selector);
+const selected = () => state.tables.find(t=>t.id===state.selectedTable);
+const itemById = id => menuItems.find(i=>i.id===id);
+const tableTotal = table => table.items.reduce((sum,item)=>sum + itemById(item.menuId).price * item.qty,0);
+const statusLabel = {livre:'Livre',ocupada:'Ocupada',reservada:'Reservada',conta:'Conta pedida'};
+
+function toast(message){
+  const el=$('#toast'); el.textContent=message; el.classList.add('show');
+  clearTimeout(window.toastTimer); window.toastTimer=setTimeout(()=>el.classList.remove('show'),3200);
+}
+
+function renderStats(){
+  $('#statFree').textContent=state.tables.filter(t=>t.status==='livre').length;
+  $('#statBusy').textContent=state.tables.filter(t=>['ocupada','conta'].includes(t.status)).length;
+  $('#statKitchen').textContent=state.tickets.filter(t=>t.status!=='ready').length;
+  $('#statSales').textContent=money(state.sales);
+}
+
+function renderTables(){
+  $('#tables').innerHTML=state.tables.map(table=>`
+    <button class="table ${table.id===state.selectedTable?'selected':''}" onclick="selectTable(${table.id})">
+      <span class="status ${table.status}">${statusLabel[table.status]}</span>
+      <div class="num">Mesa ${table.id}</div>
+      <div class="meta">${table.seats} lugares${table.waiter?`<br>Atendimento: ${table.waiter}`:''}${table.items.length?`<br><strong>${money(tableTotal(table))}</strong> na comanda`:''}</div>
+    </button>`).join('');
+}
+
+function categories(){
+  return ['Todos',...new Set(menuItems.map(i=>i.cat))];
+}
+
+function menuCard(item){
+  return `<button class="dish" onclick="addItem(${item.id})">
+    <strong>${item.name}</strong><span>${item.desc}</span><b>${money(item.price)}</b>
+    <div class="muted small" style="margin-top:6px">Toque para lançar na mesa ${state.selectedTable}</div>
+  </button>`;
+}
+
+function renderDetail(){
+  const table=selected();
+  const items=table.items.length ? table.items.map((item,index)=>{
+    const dish=itemById(item.menuId);
+    return `<div class="item">
+      <div><strong>${dish.name}</strong><small>${money(dish.price)} cada ${item.sent?'· enviado para a cozinha':'· aguardando envio'}${item.note?`<br>Obs.: ${item.note}`:''}</small>
+      <div class="qty"><button onclick="changeQty(${index},-1)" aria-label="Diminuir">−</button><strong>${item.qty}</strong><button onclick="changeQty(${index},1)" aria-label="Aumentar">+</button></div></div>
+      <strong>${money(dish.price*item.qty)}</strong>
+    </div>`;
+  }).join('') : '<div class="empty">Nenhum item lançado ainda.<br>Escolha um prato abaixo para começar a comanda.</div>';
+
+  $('#detail').innerHTML=`
+    <div class="detail-head">
+      <div><span class="status ${table.status}">${statusLabel[table.status]}</span>
+      <h2 style="margin-top:10px">Mesa ${table.id}</h2>
+      <div class="muted">${table.seats} lugares${table.openedAt?` · aberta às ${table.openedAt}`:''}${table.waiter?` · ${table.waiter}`:''}</div></div>
+      <div style="text-align:right"><div class="muted small">Total da comanda</div><div class="total">${money(tableTotal(table))}</div></div>
+    </div>
+    <div class="items">${items}</div>
+    <label for="itemNote">Observação do próximo item</label>
+    <input id="itemNote" placeholder="Ex.: sem cebola, ponto da carne, sem gelo..." />
+    <div class="categories">${categories().map(cat=>`<button class="cat ${state.category===cat?'active':''}" onclick="setCategory('${cat}')">${cat}</button>`).join('')}</div>
+    <div class="menu">${menuItems.filter(i=>state.category==='Todos'||i.cat===state.category).map(menuCard).join('')}</div>
+    <div class="actions">
+      <button class="btn" onclick="sendToKitchen()" ${table.items.some(i=>!i.sent)?'':'disabled'}>Enviar para a cozinha</button>
+      <button class="btn secondary" onclick="printReceipt()" ${table.items.length?'':'disabled'}>Imprimir comanda</button>
+      <button class="btn ghost" onclick="requestBill()" ${table.items.length?'':'disabled'}>Pedir a conta</button>
+      <button class="btn" onclick="openClose()" ${table.items.length?'':'disabled'}>Fechar e liberar mesa</button>
+    </div>`;
+}
+
+function renderReservations(){
+  $('#reservations').innerHTML=state.reservations.length ? state.reservations.map(res=>`
+    <article class="reservation">
+      <div class="reservation-head"><div><strong>${res.name}</strong><div class="muted">Mesa ${res.table} · ${res.people} pessoas · ${res.time}</div></div>
+      <span class="status reservada">${res.status}</span></div>
+      ${res.notes?`<p class="muted">${res.notes}</p>`:''}
+      <div class="actions">
+        <button class="btn small" onclick="checkIn(${res.id})">Cliente chegou</button>
+        <button class="btn small secondary" onclick="cancelReservation(${res.id})">Cancelar reserva</button>
+      </div>
+    </article>`).join('') : '<div class="empty">Nenhuma reserva cadastrada.</div>';
+
+  const free=state.tables.filter(t=>t.status==='livre');
+  $('#resTable').innerHTML=free.length ? free.map(t=>`<option value="${t.id}">Mesa ${t.id} · ${t.seats} lugares</option>`).join('') : '<option value="">Nenhuma mesa livre</option>';
+}
+
+function ticketCard(ticket){
+  const next={new:['preparing','Começar preparo'],preparing:['ready','Marcar como pronto'],ready:['done','Entregue ao salão']}[ticket.status];
+  return `<article class="ticket">
+    <div class="ticket-head"><strong>Mesa ${ticket.table}</strong><span class="muted small">${ticket.createdAt}</span></div>
+    <ul>${ticket.items.map(i=>`<li><strong>${i.qty}×</strong> ${i.name}${i.note?`<br><span class="muted">Obs.: ${i.note}</span>`:''}</li>`).join('')}</ul>
+    <button class="btn small" style="width:100%" onclick="advanceTicket(${ticket.id},'${next[0]}')">${next[1]}</button>
+  </article>`;
+}
+
+function renderKitchen(){
+  ['new','preparing','ready'].forEach(status=>{
+    const list=state.tickets.filter(t=>t.status===status);
+    $('#kitchen-'+status).innerHTML=list.length ? list.map(ticketCard).join('') : '<div class="empty">Nenhum pedido aqui.</div>';
+  });
+}
+
+function renderFullMenu(){
+  const query=($('#menuSearch').value||'').toLowerCase();
+  $('#menuCategories').innerHTML=categories().map(cat=>`<button class="cat ${state.category===cat?'active':''}" onclick="setCategory('${cat}')">${cat}</button>`).join('');
+  const filtered=menuItems.filter(i=>(state.category==='Todos'||i.cat===state.category) && (i.name+' '+i.desc).toLowerCase().includes(query));
+  $('#fullMenu').innerHTML=filtered.length ? filtered.map(menuCard).join('') : '<div class="empty">Nenhum item encontrado.</div>';
+}
+
+function render(){ renderStats(); renderTables(); renderDetail(); renderReservations(); renderKitchen(); renderFullMenu(); }
+
+function selectTable(id){ state.selectedTable=id; render(); }
+function setCategory(cat){ state.category=cat; render(); }
+
+function ensureOpen(table){
+  if(table.status==='livre' || table.status==='reservada'){
+    table.status='ocupada'; table.waiter='Equipe do salão';
+    table.openedAt=new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
+  }
+  if(table.status==='conta') table.status='ocupada';
+}
+
+function addItem(menuId){
+  const table=selected(); ensureOpen(table);
+  const note=($('#itemNote')?.value||'').trim();
+  const existing=table.items.find(i=>i.menuId===menuId && !i.sent && i.note===note);
+  if(existing) existing.qty++; else table.items.push({menuId,qty:1,note,sent:false});
+  render(); toast(`${itemById(menuId).name} lançado na mesa ${table.id}.`);
+}
+
+function changeQty(index,delta){
+  const table=selected(); const item=table.items[index]; if(!item) return;
+  item.qty+=delta; if(item.qty<=0) table.items.splice(index,1);
+  if(!table.items.length && table.status!=='reservada') table.status='livre';
+  render();
+}
+
+function sendToKitchen(){
+  const table=selected(); const pending=table.items.filter(i=>!i.sent);
+  if(!pending.length) return;
+  state.tickets.unshift({
+    id:Date.now(),table:table.id,status:'new',
+    createdAt:new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}),
+    items:pending.map(i=>({name:itemById(i.menuId).name,qty:i.qty,note:i.note}))
+  });
+  pending.forEach(i=>i.sent=true); render();
+  toast(`Pedido da mesa ${table.id} enviado para a cozinha.`);
+}
+
+function advanceTicket(id,status){
+  if(status==='done'){ state.tickets=state.tickets.filter(t=>t.id!==id); toast('Pedido entregue ao salão.'); }
+  else { const ticket=state.tickets.find(t=>t.id===id); if(ticket) ticket.status=status; toast('Status do pedido atualizado.'); }
+  render();
+}
+
+function requestBill(){ const table=selected(); table.status='conta'; render(); toast(`Conta solicitada para a mesa ${table.id}.`); }
+
+function printReceipt(){
+  const table=selected();
+  $('#receipt').innerHTML=`<h2>Sabor & Gestão</h2><p style="text-align:center">Comanda da mesa ${table.id}</p>`+
+    table.items.map(i=>`<div class="row"><span>${i.qty}× ${itemById(i.menuId).name}</span><strong>${money(itemById(i.menuId).price*i.qty)}</strong></div>`).join('')+
+    `<div class="row"><span>Total</span><strong>${money(tableTotal(table))}</strong></div><p style="text-align:center">Obrigado pela visita!</p>`;
+  window.print();
+}
+
+function openClose(){
+  const table=selected();
+  $('#closeSummary').textContent=`Mesa ${table.id}: subtotal de ${money(tableTotal(table))}. Escolha o pagamento para liberar a mesa.`;
+  $('#closeDialog').showModal();
+}
+
+function checkIn(id){
+  const res=state.reservations.find(r=>r.id===id); if(!res) return;
+  const table=state.tables.find(t=>t.id===res.table);
+  table.status='ocupada'; table.customer=res.name; table.waiter='Equipe do salão';
+  table.openedAt=new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
+  state.reservations=state.reservations.filter(r=>r.id!==id);
+  state.selectedTable=table.id; switchView('salao'); render();
+  toast(`Reserva de ${res.name} confirmada na mesa ${table.id}.`);
+}
+
+function cancelReservation(id){
+  const res=state.reservations.find(r=>r.id===id); if(!res) return;
+  const table=state.tables.find(t=>t.id===res.table);
+  if(table && !table.items.length) table.status='livre';
+  state.reservations=state.reservations.filter(r=>r.id!==id); render();
+  toast('Reserva cancelada e mesa liberada.');
+}
+
+function switchView(view){
+  document.querySelectorAll('.view').forEach(el=>el.classList.add('hidden'));
+  $('#view-'+view).classList.remove('hidden');
+  document.querySelectorAll('.tab').forEach(tab=>tab.classList.toggle('active',tab.dataset.view===view));
+}
+
+document.querySelectorAll('.tab').forEach(tab=>tab.addEventListener('click',()=>switchView(tab.dataset.view)));
+$('#menuSearch').addEventListener('input',renderFullMenu);
+$('#resetDemo').addEventListener('click',()=>{ location.reload(); });
+$('#cancelClose').addEventListener('click',()=>$('#closeDialog').close());
+$('#confirmClose').addEventListener('click',()=>{
+  const table=selected(); const fee=Number($('#serviceFee').value);
+  const total=tableTotal(table)*(1+fee); const method=$('#paymentMethod').value;
+  state.sales+=total;
+  table.items=[]; table.status='livre'; table.customer=''; table.waiter=''; table.openedAt='';
+  $('#closeDialog').close(); render();
+  toast(`Conta da mesa ${table.id} fechada em ${money(total)} via ${method}. Mesa liberada.`);
+});
+$('#reservationForm').addEventListener('submit',event=>{
+  event.preventDefault();
+  const tableId=Number($('#resTable').value); if(!tableId){ toast('Não há mesa livre para reservar.'); return; }
+  const reservation={id:Date.now(),name:$('#resName').value.trim(),table:tableId,people:Number($('#resPeople').value),time:$('#resTime').value,notes:$('#resNotes').value.trim(),status:'confirmada'};
+  state.reservations.push(reservation);
+  state.tables.find(t=>t.id===tableId).status='reservada';
+  event.target.reset(); $('#resPeople').value=2; $('#resTime').value='20:00';
+  render(); toast(`Reserva de ${reservation.name} salva para a mesa ${tableId}.`);
+});
+
+render();
+</script>
+</body>
+</html>
