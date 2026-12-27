@@ -66,6 +66,8 @@ Depois, acesse:
 - `GET /api/units/dashboard` — painel central consolidado
 - `GET/POST /api/users` — usuários por unidade e administradores da rede
 - `PUT /api/units/{id}/menu/{item_id}` — preço do prato em cada unidade
+- `POST /api/auth/login` — login com sessão temporária
+- `GET /api/auth/me`, `POST /api/auth/logout` e `/change-password` — sessão e senha
 
 ## Testes
 
@@ -81,4 +83,9 @@ Copie `.env.example` para `.env` e ajuste os valores locais. Nunca envie senhas,
 
 ## Status
 
-Módulos 1 a 5 com interface visual ligada à API Python/FastAPI e ao banco de dados: operação, estoque, financeiro, relatórios e rede multiunidade com seletor de loja, usuários por unidade, preços por loja e painel central consolidado. Ao abrir `frontend/index.html` sem o servidor, a tela entra em modo demonstração temporário.
+Módulos 1 a 5 com login e permissões por função/unidade, interface visual ligada à API Python/FastAPI e ao banco de dados: operação, estoque, financeiro, relatórios e rede multiunidade com seletor de loja, preços por loja e painel central consolidado. Ao abrir `frontend/index.html` sem o servidor, a tela entra em modo demonstração temporário.
+
+
+## Login de demonstração
+
+Ao abrir pelo servidor, entre com `admin@sabor-e-gestao.local` / `admin123`. Outras contas e a matriz de permissões estão em `docs/login-e-permissoes.md`. Troque as senhas de demonstração antes de usar dados reais.

@@ -1,20 +1,24 @@
 from contextlib import asynccontextmanager
+import contextvars
+import json
 import csv
 from datetime import date, datetime, time, timedelta, timezone
 import io
 from decimal import Decimal
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException, Response
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import func, inspect, text
 from sqlalchemy.orm import Session, joinedload
 
+from .auth import hash_password, hash_token, new_session_token, verify_password
 from .database import Base, SessionLocal, engine, get_db
-from .models import CashSession, FinancialEntry, Ingredient, MenuItem, Order, OrderItem, RecipeItem, Reservation, RestaurantTable, StockMovement, Unit, UnitMenuPrice, UserAccount
+from .models import CashSession, FinancialEntry, Ingredient, MenuItem, Order, OrderItem, RecipeItem, Reservation, RestaurantTable, StockMovement, AuthSession, Unit, UnitMenuPrice, UserAccount
 from .schemas import (
     CashSessionClose,
+    ChangePassword,
     CashSessionOpen,
     CashSessionOut,
     CloseOrder,
@@ -24,6 +28,7 @@ from .schemas import (
     IngredientOut,
     IngredientUpdate,
     KitchenStatusUpdate,
+    LoginRequest,
     MenuItemCreate,
     MenuItemOut,
     OrderCreate,
@@ -62,6 +67,7 @@ async def lifespan(app: FastAPI):
         "ingredients": [("unit_id", "INTEGER NOT NULL DEFAULT 1")],
         "financial_entries": [("unit_id", "INTEGER NOT NULL DEFAULT 1")],
         "cash_sessions": [("unit_id", "INTEGER NOT NULL DEFAULT 1")],
+        "user_accounts": [("password_hash", "VARCHAR(300)")],
     }
     inspector = inspect(engine)
     with engine.begin() as connection:
@@ -89,11 +95,99 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+current_user_context: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
+    "current_user", default=None
+)
+
+
+def role_allowed(user: dict, method: str, path: str) -> bool:
+    role = user["role"]
+    if role == "admin":
+        return True
+    if path.startswith("/api/auth/"):
+        return True
+    if path == "/api/units" and method == "GET":
+        return True
+    if path.startswith("/api/units") or path.startswith("/api/users"):
+        return False
+    if path.startswith(("/api/ingredients", "/api/stock")) or "/recipe" in path:
+        return role == "gerente"
+    if path.startswith(("/api/finance", "/api/reports")):
+        return role in {"gerente", "caixa"}
+    if path.startswith("/api/kitchen/items") and method == "PATCH":
+        return role in {"gerente", "cozinha"}
+    if path.endswith("/close") and "/api/orders/" in path:
+        return role in {"gerente", "caixa"}
+    if path == "/api/menu" and method == "POST":
+        return role == "gerente"
+    if path.startswith("/api/tables") and method in {"POST", "PATCH"}:
+        return role == "gerente"
+    if method in {"POST", "PATCH", "PUT", "DELETE"}:
+        return role in {"gerente", "atendente", "caixa"}
+    return True
+
+
+@app.middleware("http")
+async def authentication_middleware(request: Request, call_next):
+    path = request.url.path
+    if not path.startswith("/api/") or path == "/api/auth/login":
+        return await call_next(request)
+    authorization = request.headers.get("authorization", "")
+    token = authorization[7:] if authorization.lower().startswith("bearer ") else ""
+    if not token:
+        return JSONResponse(status_code=401, content={"detail": "Faça login para continuar"})
+    with SessionLocal() as db:
+        session = (
+            db.query(AuthSession)
+            .options(joinedload(AuthSession.user))
+            .filter_by(token_hash=hash_token(token))
+            .first()
+        )
+        now = datetime.now(timezone.utc)
+        expires = session.expires_at if session else None
+        if expires and expires.tzinfo is None:
+            expires = expires.replace(tzinfo=timezone.utc)
+        if not session or session.revoked_at or expires <= now or not session.user.active:
+            return JSONResponse(status_code=401, content={"detail": "Sessão expirada. Faça login novamente"})
+        user = {
+            "id": session.user.id, "unit_id": session.user.unit_id,
+            "name": session.user.name, "email": session.user.email,
+            "role": session.user.role,
+        }
+    if not role_allowed(user, request.method, path):
+        return JSONResponse(status_code=403, content={"detail": "Seu usuário não tem permissão para esta área"})
+    if user["role"] != "admin":
+        requested_unit = request.query_params.get("unit_id")
+        if requested_unit and int(requested_unit) != user["unit_id"]:
+            return JSONResponse(status_code=403, content={"detail": "Você só pode acessar a sua unidade"})
+        if request.method in {"POST", "PATCH", "PUT"}:
+            body = await request.body()
+            request._body = body
+            try:
+                payload = json.loads(body) if body else {}
+            except json.JSONDecodeError:
+                payload = {}
+            body_unit = payload.get("unit_id") if isinstance(payload, dict) else None
+            if body_unit is not None and int(body_unit) != user["unit_id"]:
+                return JSONResponse(status_code=403, content={"detail": "Você só pode acessar a sua unidade"})
+    token_context = current_user_context.set(user)
+    try:
+        return await call_next(request)
+    finally:
+        current_user_context.reset(token_context)
+
+
+def check_unit_access(unit_id: int) -> None:
+    user = current_user_context.get()
+    if user and user["role"] != "admin" and user["unit_id"] != unit_id:
+        raise HTTPException(status_code=403, detail="Você só pode acessar a sua unidade")
+
 
 def get_table_or_404(db: Session, table_id: int) -> RestaurantTable:
     table = db.get(RestaurantTable, table_id)
     if not table:
         raise HTTPException(status_code=404, detail="Mesa não encontrada")
+    check_unit_access(table.unit_id)
     return table
 
 
@@ -106,6 +200,7 @@ def get_order_or_404(db: Session, order_id: int) -> Order:
     )
     if not order:
         raise HTTPException(status_code=404, detail="Comanda não encontrada")
+    check_unit_access(order.unit_id)
     return order
 
 
@@ -1100,7 +1195,9 @@ def create_user(payload: UserCreate, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Unidade não encontrada")
     if db.query(UserAccount).filter_by(email=payload.email).first():
         raise HTTPException(status_code=409, detail="Já existe um usuário com este e-mail")
-    user = UserAccount(**payload.model_dump())
+    data = payload.model_dump()
+    password = data.pop("password")
+    user = UserAccount(**data, password_hash=hash_password(password))
     db.add(user)
     db.commit()
     db.refresh(user)
@@ -1156,3 +1253,58 @@ def update_unit_menu_price(
         "unit_id": unit_id, "menu_item_id": menu_item_id,
         "price": price.price, "active": price.active,
     }
+
+
+def user_payload(user: UserAccount) -> dict:
+    return {
+        "id": user.id, "unit_id": user.unit_id, "name": user.name,
+        "email": user.email, "role": user.role, "active": user.active,
+    }
+
+
+@app.post("/api/auth/login", tags=["Autenticação"])
+def login(payload: LoginRequest, db: Session = Depends(get_db)):
+    user = db.query(UserAccount).filter_by(email=payload.email.lower().strip()).first()
+    if not user or not user.active or not verify_password(payload.password, user.password_hash):
+        raise HTTPException(status_code=401, detail="E-mail ou senha incorretos")
+    token = new_session_token()
+    expires_at = datetime.now(timezone.utc) + timedelta(hours=12)
+    db.add(AuthSession(
+        user_id=user.id, token_hash=hash_token(token), expires_at=expires_at,
+    ))
+    db.commit()
+    return {"access_token": token, "token_type": "bearer", "expires_at": expires_at, "user": user_payload(user)}
+
+
+@app.get("/api/auth/me", tags=["Autenticação"])
+def me(db: Session = Depends(get_db)):
+    current = current_user_context.get()
+    user = db.get(UserAccount, current["id"]) if current else None
+    if not user:
+        raise HTTPException(status_code=401, detail="Faça login para continuar")
+    return user_payload(user)
+
+
+@app.post("/api/auth/logout", tags=["Autenticação"])
+def logout(request: Request, db: Session = Depends(get_db)):
+    authorization = request.headers.get("authorization", "")
+    token = authorization[7:] if authorization.lower().startswith("bearer ") else ""
+    session = db.query(AuthSession).filter_by(token_hash=hash_token(token)).first()
+    if session and not session.revoked_at:
+        session.revoked_at = datetime.now(timezone.utc)
+        db.commit()
+    return {"status": "ok"}
+
+
+@app.post("/api/auth/change-password", tags=["Autenticação"])
+def change_password(payload: ChangePassword, db: Session = Depends(get_db)):
+    current = current_user_context.get()
+    user = db.get(UserAccount, current["id"]) if current else None
+    if not user or not verify_password(payload.current_password, user.password_hash):
+        raise HTTPException(status_code=401, detail="Senha atual incorreta")
+    user.password_hash = hash_password(payload.new_password)
+    db.query(AuthSession).filter(
+        AuthSession.user_id == user.id, AuthSession.revoked_at.is_(None)
+    ).update({"revoked_at": datetime.now(timezone.utc)})
+    db.commit()
+    return {"status": "ok", "message": "Senha alterada. Faça login novamente."}

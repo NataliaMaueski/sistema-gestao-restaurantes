@@ -8,8 +8,16 @@ from fastapi.testclient import TestClient
 from app.main import app
 
 
+def login(client, email="admin@sabor-e-gestao.local", password="admin123"):
+    response = client.post("/api/auth/login", json={"email": email, "password": password})
+    assert response.status_code == 200, response.text
+    client.headers.update({"Authorization": f"Bearer {response.json()['access_token']}"})
+    return response.json()
+
+
 def test_health_and_seed_data():
     with TestClient(app) as client:
+        login(client)
         assert client.get("/health").json() == {"status": "ok"}
         tables = client.get("/api/tables").json()
         menu = client.get("/api/menu").json()
@@ -24,6 +32,7 @@ def test_health_and_seed_data():
 
 def test_full_table_flow():
     with TestClient(app) as client:
+        login(client)
         table = next(t for t in client.get("/api/tables").json() if t["number"] == 1)
         menu_item = client.get("/api/menu", params={"category": "Pratos principais"}).json()[0]
 
@@ -66,6 +75,7 @@ def test_full_table_flow():
 
 def test_reservation_flow():
     with TestClient(app) as client:
+        login(client)
         reservations = client.get("/api/reservations").json()
         assert len(reservations) >= 1
         check_in = client.post(f"/api/reservations/{reservations[0]['id']}/check-in")
@@ -75,6 +85,7 @@ def test_reservation_flow():
 
 def test_inventory_and_automatic_deduction():
     with TestClient(app) as client:
+        login(client)
         ingredients = client.get("/api/ingredients").json()
         assert len(ingredients) >= 14
         mushrooms = next(i for i in ingredients if i["name"] == "Cogumelos frescos")
@@ -112,6 +123,7 @@ def test_inventory_and_automatic_deduction():
 
 def test_finance_entries_and_cash_session():
     with TestClient(app) as client:
+        login(client)
         dashboard = client.get("/api/finance/dashboard").json()
         assert float(dashboard["a_pagar"]) > 0
         assert float(dashboard["a_receber"]) > 0
@@ -151,6 +163,7 @@ def test_finance_entries_and_cash_session():
 
 def test_closed_order_creates_financial_entry():
     with TestClient(app) as client:
+        login(client)
         sales_before = [
             e for e in client.get("/api/finance/entries").json() if e["category"] == "Vendas"
         ]
@@ -172,6 +185,7 @@ def test_closed_order_creates_financial_entry():
 
 def test_sales_reports_and_csv_export():
     with TestClient(app) as client:
+        login(client)
         report = client.get("/api/reports/sales").json()
         assert report["orders"] >= 21
         assert float(report["total_sales"]) > 0
@@ -197,6 +211,7 @@ def test_sales_reports_and_csv_export():
 
 def test_multiunit_network():
     with TestClient(app) as client:
+        login(client)
         units = client.get("/api/units").json()
         assert len(units) >= 2
         centro, jardins = units[0], units[1]
@@ -233,3 +248,26 @@ def test_multiunit_network():
             if i["id"] == jardins_risotto["id"]
         )
         assert float(refreshed["price"]) == 99.0
+
+
+def test_login_permissions_and_unit_isolation():
+    with TestClient(app) as client:
+        assert client.get("/api/tables").status_code == 401
+        wrong = client.post("/api/auth/login", json={
+            "email": "admin@sabor-e-gestao.local", "password": "errada123"
+        })
+        assert wrong.status_code == 401
+
+        session = login(
+            client, "ana.centro@sabor-e-gestao.local", "ana12345"
+        )
+        assert session["user"]["role"] == "atendente"
+        assert client.get("/api/auth/me").json()["email"] == "ana.centro@sabor-e-gestao.local"
+        assert client.get("/api/tables", params={"unit_id": 1}).status_code == 200
+        assert client.get("/api/tables", params={"unit_id": 2}).status_code == 403
+        assert client.get("/api/finance/dashboard", params={"unit_id": 1}).status_code == 403
+        assert client.get("/api/ingredients", params={"unit_id": 1}).status_code == 403
+        assert client.get("/api/units/dashboard").status_code == 403
+
+        assert client.post("/api/auth/logout").status_code == 200
+        assert client.get("/api/auth/me").status_code == 401

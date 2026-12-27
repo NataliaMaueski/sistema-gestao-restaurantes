@@ -109,7 +109,9 @@
     <div class="header-actions">
       <span class="demo" id="connectionStatus">Conectando...</span>
       <select id="unitSelector" aria-label="Unidade" style="max-width:220px"></select>
+      <span class="pill" id="currentUser">👤 Demonstração</span>
       <button class="btn secondary" id="resetDemo">Reiniciar demonstração</button>
+      <button class="btn ghost hidden" id="logoutButton">Sair</button>
     </div>
   </header>
 
@@ -361,6 +363,7 @@
             <form id="userForm">
               <label for="userName">Nome</label><input id="userName" required placeholder="Nome do colaborador" />
               <label for="userEmail">E-mail</label><input id="userEmail" type="email" required placeholder="nome@empresa.com" />
+              <label for="userPassword">Senha inicial</label><input id="userPassword" type="password" minlength="8" required placeholder="Mínimo de 8 caracteres" />
               <div class="grid2">
                 <div><label for="userUnit">Unidade</label><select id="userUnit"></select></div>
                 <div><label for="userRole">Função</label><select id="userRole"><option value="atendente">Atendente</option><option value="gerente">Gerente</option><option value="cozinha">Cozinha</option><option value="caixa">Caixa</option><option value="admin">Admin da rede</option></select></div>
@@ -375,6 +378,21 @@
   </main>
 
   <footer id="dataMode">Conectando à API...</footer>
+</div>
+
+<div id="loginOverlay" class="hidden" style="position:fixed;inset:0;background:rgba(20,24,20,.72);z-index:50;display:none;align-items:center;justify-content:center;padding:20px">
+  <div class="card" style="width:min(430px,100%)">
+    <h2>Entrar no Sabor & Gestão</h2>
+    <p class="hint">Use o usuário da sua função. Cada pessoa vê apenas as áreas e a unidade permitidas.</p>
+    <form id="loginForm">
+      <label for="loginEmail">E-mail</label>
+      <input id="loginEmail" type="email" required autocomplete="username" value="admin@sabor-e-gestao.local" />
+      <label for="loginPassword">Senha</label>
+      <input id="loginPassword" type="password" required autocomplete="current-password" value="admin123" />
+      <button class="btn" style="width:100%;margin-top:18px" type="submit">Entrar</button>
+    </form>
+    <p class="muted small" style="margin-top:16px">Contas de demonstração: admin/admin123 · Ana atendente/ana12345 · Carla gerente/carla123 · Diego cozinha/diego123. Troque as senhas antes de usar com clientes reais.</p>
+  </div>
 </div>
 
 <dialog id="closeDialog">
@@ -420,6 +438,8 @@ let menuItems = [...demoMenuItems];
 let apiMode = false;
 let reportDays = 30;
 let selectedUnit = 1;
+let authToken = sessionStorage.getItem('authToken') || '';
+let currentUser = null;
 
 function seedState(){
   const tables = Array.from({length:12},(_,i)=>({
@@ -482,15 +502,22 @@ function toast(message){
 
 async function api(path, options={}){
   const response = await fetch(path,{
-    headers:{'Content-Type':'application/json',...(options.headers||{})},
-    ...options
+    ...options,
+    headers:{'Content-Type':'application/json',...(authToken?{Authorization:`Bearer ${authToken}`}:{}) ,...(options.headers||{})}
   });
   if(!response.ok){
     let detail = 'Não foi possível concluir a ação.';
     try { detail = (await response.json()).detail || detail; } catch(e) {}
-    throw new Error(detail);
+    const error = new Error(detail); error.status = response.status;
+    if(response.status === 401 && path !== '/api/auth/login') showLogin();
+    throw error;
   }
   return response.status === 204 ? null : response.json();
+}
+
+async function optionalApi(path, fallback){
+  try { return await api(path); }
+  catch(error) { if(error.status === 403) return fallback; throw error; }
 }
 
 function formatTime(value){
@@ -504,17 +531,17 @@ async function loadData(showMessage=false){
   const [dashboard,tables,menu,reservations,orders,tickets,ingredients,movements,stockDashboard,financeDashboard,financialEntries,cashSession,units,users,network] = await Promise.all([
     api(`/api/dashboard?${unitQuery}`), api(`/api/tables?${unitQuery}`), api(`/api/menu?${unitQuery}`),
     api(`/api/reservations?${unitQuery}`), api(`/api/orders?${unitQuery}`), api(`/api/kitchen/tickets?${unitQuery}`),
-    api(`/api/ingredients?${unitQuery}`), api(`/api/stock/movements?limit=30&${unitQuery}`), api(`/api/stock/dashboard?${unitQuery}`),
-    api(`/api/finance/dashboard?${unitQuery}`), api(`/api/finance/entries?${unitQuery}`), api(`/api/finance/cash-session/current?${unitQuery}`),
-    api('/api/units'), api('/api/users'), api('/api/units/dashboard')
+    optionalApi(`/api/ingredients?${unitQuery}`, []), optionalApi(`/api/stock/movements?limit=30&${unitQuery}`, []), optionalApi(`/api/stock/dashboard?${unitQuery}`, {}),
+    optionalApi(`/api/finance/dashboard?${unitQuery}`, {}), optionalApi(`/api/finance/entries?${unitQuery}`, []), optionalApi(`/api/finance/cash-session/current?${unitQuery}`, null),
+    api('/api/units'), optionalApi('/api/users', []), optionalApi('/api/units/dashboard', {units:[]})
   ]);
   const reportStart = new Date(Date.now()-(reportDays-1)*864e5).toISOString().slice(0,10);
   const reportQuery = `?start=${reportStart}&unit_id=${selectedUnit}`;
   const [report,productRanking,tableRanking,waiterRanking] = await Promise.all([
-    api('/api/reports/sales'+reportQuery), api('/api/reports/products'+reportQuery),
-    api('/api/reports/tables'+reportQuery), api('/api/reports/waiters'+reportQuery)
+    optionalApi('/api/reports/sales'+reportQuery, {}), optionalApi('/api/reports/products'+reportQuery, []),
+    optionalApi('/api/reports/tables'+reportQuery, []), optionalApi('/api/reports/waiters'+reportQuery, [])
   ]);
-  const recipeLists = await Promise.all(menu.map(item=>api(`/api/menu/${item.id}/recipe`)));
+  const recipeLists = await Promise.all(menu.map(item=>optionalApi(`/api/menu/${item.id}/recipe`, [])));
   const recipes = {};
   menu.forEach((item,index)=>{ recipes[item.id]=recipeLists[index]; });
   const selectedTable = state.selectedTable;
@@ -1158,7 +1185,7 @@ $('#unitForm').addEventListener('submit',async event=>{
 });
 $('#userForm').addEventListener('submit',async event=>{
   event.preventDefault();
-  const payload={unit_id:$('#userUnit').value?Number($('#userUnit').value):null,name:$('#userName').value.trim(),email:$('#userEmail').value.trim(),role:$('#userRole').value};
+  const payload={unit_id:$('#userUnit').value?Number($('#userUnit').value):null,name:$('#userName').value.trim(),email:$('#userEmail').value.trim(),role:$('#userRole').value,password:$('#userPassword').value};
   await runAction(async()=>{
     if(apiMode) await api('/api/users',{method:'POST',body:JSON.stringify(payload)});
     else state.users.push({id:Date.now(),...payload});
@@ -1177,12 +1204,96 @@ $('#unitPriceForm').addEventListener('submit',async event=>{
 });
 
 
-render();
-loadData().catch(()=>{
-  apiMode=false;
-  $('#connectionStatus').textContent='Modo demonstração';
-  $('#dataMode').textContent='Abra pelo servidor FastAPI para salvar os dados no banco e sincronizar salão, cozinha e caixa.';
+
+function showLogin(){
+  $('#loginOverlay').style.display='flex';
+}
+
+function hideLogin(){
+  $('#loginOverlay').style.display='none';
+}
+
+function applyPermissions(){
+  if(!currentUser) return;
+  const allowed={
+    admin:['salao','reservas','cozinha','cardapio','estoque','financeiro','relatorios','rede'],
+    gerente:['salao','reservas','cozinha','cardapio','estoque','financeiro','relatorios'],
+    atendente:['salao','reservas','cozinha','cardapio'],
+    cozinha:['cozinha','cardapio'],
+    caixa:['salao','reservas','cardapio','financeiro','relatorios']
+  }[currentUser.role] || ['salao'];
+  document.querySelectorAll('.tab').forEach(tab=>{
+    tab.classList.toggle('hidden',!allowed.includes(tab.dataset.view));
+  });
+  if(!allowed.includes(document.querySelector('.tab.active')?.dataset.view)){
+    switchView(allowed[0]);
+  }
+  $('#currentUser').textContent=`👤 ${currentUser.name} · ${currentUser.role}`;
+  $('#logoutButton').classList.remove('hidden');
+  $('#unitSelector').disabled=currentUser.role !== 'admin';
+}
+
+async function restoreSession(){
+  if(!authToken) return false;
+  try {
+    currentUser=await api('/api/auth/me');
+    if(currentUser.unit_id) selectedUnit=currentUser.unit_id;
+    applyPermissions();
+    return true;
+  } catch(error) {
+    authToken=''; sessionStorage.removeItem('authToken');
+    return false;
+  }
+}
+
+
+$('#loginForm').addEventListener('submit',async event=>{
+  event.preventDefault();
+  try {
+    const response=await fetch('/api/auth/login',{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({email:$('#loginEmail').value.trim(),password:$('#loginPassword').value})
+    });
+    const data=await response.json();
+    if(!response.ok) throw new Error(data.detail || 'Não foi possível entrar.');
+    authToken=data.access_token;
+    sessionStorage.setItem('authToken',authToken);
+    currentUser=data.user;
+    if(currentUser.unit_id) selectedUnit=currentUser.unit_id;
+    hideLogin(); applyPermissions();
+    await loadData();
+    toast(`Bem-vinda, ${currentUser.name}.`);
+  } catch(error) { toast(error.message); }
 });
+$('#logoutButton').addEventListener('click',async()=>{
+  try { await api('/api/auth/logout',{method:'POST'}); } catch(e) {}
+  authToken=''; currentUser=null; sessionStorage.removeItem('authToken');
+  $('#logoutButton').classList.add('hidden');
+  showLogin();
+});
+
+
+render();
+(async()=>{
+  const restored=await restoreSession();
+  if(restored){
+    try { await loadData(); } catch(error) { if(error.status!==401) toast(error.message); }
+    return;
+  }
+  try {
+    await loadData();
+  } catch(error) {
+    if(error.status===401){
+      apiMode=true;
+      $('#connectionStatus').textContent='Login necessário';
+      showLogin();
+    } else {
+      apiMode=false;
+      $('#connectionStatus').textContent='Modo demonstração';
+      $('#dataMode').textContent='Abra pelo servidor FastAPI para salvar os dados no banco e sincronizar salão, cozinha e caixa.';
+    }
+  }
+})();
 setInterval(()=>{
   const editing=['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName);
   if(apiMode && !editing && !$('#closeDialog').open) loadData().catch(()=>{});

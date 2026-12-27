@@ -3,6 +3,7 @@ from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
+from .auth import hash_password
 from .models import CashSession, FinancialEntry, Ingredient, MenuItem, Order, OrderItem, RecipeItem, Reservation, RestaurantTable, StockMovement, Unit, UnitMenuPrice, UserAccount
 
 MENU = [
@@ -173,15 +174,21 @@ def seed_units(db: Session) -> None:
         db.commit()
 
     users = [
-        (None, "Administração da rede", "admin@sabor-e-gestao.local", "admin"),
-        (centro.id, "Ana Atendimento", "ana.centro@sabor-e-gestao.local", "atendente"),
-        (centro.id, "Bruno Atendimento", "bruno.centro@sabor-e-gestao.local", "atendente"),
-        (jardins.id, "Carla Gerente", "carla.jardins@sabor-e-gestao.local", "gerente"),
-        (jardins.id, "Diego Cozinha", "diego.jardins@sabor-e-gestao.local", "cozinha"),
+        (None, "Administração da rede", "admin@sabor-e-gestao.local", "admin", "admin123"),
+        (centro.id, "Ana Atendimento", "ana.centro@sabor-e-gestao.local", "atendente", "ana12345"),
+        (centro.id, "Bruno Atendimento", "bruno.centro@sabor-e-gestao.local", "atendente", "bruno123"),
+        (jardins.id, "Carla Gerente", "carla.jardins@sabor-e-gestao.local", "gerente", "carla123"),
+        (jardins.id, "Diego Cozinha", "diego.jardins@sabor-e-gestao.local", "cozinha", "diego123"),
     ]
-    for unit_id, name, email, role in users:
-        if not db.query(UserAccount).filter_by(email=email).first():
-            db.add(UserAccount(unit_id=unit_id, name=name, email=email, role=role))
+    for unit_id, name, email, role, password in users:
+        user = db.query(UserAccount).filter_by(email=email).first()
+        if not user:
+            db.add(UserAccount(
+                unit_id=unit_id, name=name, email=email, role=role,
+                password_hash=hash_password(password),
+            ))
+        elif not user.password_hash:
+            user.password_hash = hash_password(password)
     db.commit()
 
     if not db.query(UnitMenuPrice).filter_by(unit_id=jardins.id).first():

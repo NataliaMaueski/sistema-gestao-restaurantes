@@ -181,6 +181,7 @@ class UserAccount(Base):
     name = Column(String(160), nullable=False)
     email = Column(String(200), unique=True, nullable=False, index=True)
     role = Column(String(40), nullable=False, default="atendente")
+    password_hash = Column(String(300), nullable=True)
     active = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
 
@@ -193,3 +194,16 @@ class UnitMenuPrice(Base):
     menu_item_id = Column(Integer, ForeignKey("menu_items.id"), nullable=False, index=True)
     price = Column(Numeric(10, 2), nullable=False)
     active = Column(Boolean, nullable=False, default=True)
+
+
+class AuthSession(Base):
+    __tablename__ = "auth_sessions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("user_accounts.id"), nullable=False, index=True)
+    token_hash = Column(String(64), unique=True, nullable=False, index=True)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    revoked_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+    user = relationship("UserAccount")

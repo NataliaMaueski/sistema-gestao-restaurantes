@@ -245,14 +245,29 @@ class UserCreate(BaseModel):
     name: str = Field(min_length=2, max_length=160)
     email: str = Field(min_length=5, max_length=200)
     role: Literal["admin", "gerente", "atendente", "cozinha", "caixa"] = "atendente"
+    password: str = Field(min_length=8, max_length=200)
 
 
-class UserOut(UserCreate):
+class UserOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
+    unit_id: int | None
+    name: str
+    email: str
+    role: str
     active: bool
 
 
 class UnitMenuPriceUpdate(BaseModel):
     price: Decimal = Field(gt=0)
     active: bool = True
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(min_length=5, max_length=200)
+    password: str = Field(min_length=1, max_length=200)
+
+
+class ChangePassword(BaseModel):
+    current_password: str = Field(min_length=1, max_length=200)
+    new_password: str = Field(min_length=8, max_length=200)
